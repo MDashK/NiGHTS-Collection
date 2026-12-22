@@ -1,0 +1,180 @@
+# NiGHTS (USA disc): tools/entries_nights.txt's entry points moved to this disc's addresses by matching
+# the code around each (work/ntsc/mapaddr.py, 20-12-2026); the Europe address in each comment
+main 0600F208   # (Europe 0600F208) the ground job (slave), queued at 0600F0E8 as "mova fn,r0"
+# Interpreter fallbacks seen on the Vita (test 6) and in host runs (missing.txt), with the
+# siblings of the same computed jumps (12-12-2026):
+# variable shifts: "jmp @r8" into a run of "shar r0" (r8 = the run's end - 2 x the count)
+main 06029E54   # (Europe 06029E4C) shift run 1 of the jump at 06029E44
+main 06029E56   # (Europe 06029E4E) shift run 1 of the jump at 06029E44
+main 06029E58   # (Europe 06029E50) shift run 1 of the jump at 06029E44
+main 06029E5A   # (Europe 06029E52) shift run 1 of the jump at 06029E44
+main 06029E5C   # (Europe 06029E54) shift run 1 of the jump at 06029E44
+main 06029E5E   # (Europe 06029E56) shift run 1 of the jump at 06029E44
+main 06029E60   # (Europe 06029E58) shift run 1 of the jump at 06029E44
+main 06029E62   # (Europe 06029E5A) shift run 1 of the jump at 06029E44
+main 06029EBA   # (Europe 06029EB2) shift run 2 (the jump at 06029EAE)
+main 06029EBC   # (Europe 06029EB4) shift run 2 (the jump at 06029EAE)
+main 06029EBE   # (Europe 06029EB6) shift run 2 (the jump at 06029EAE)
+main 06029EC0   # (Europe 06029EB8) shift run 2 (the jump at 06029EAE)
+main 06029EC2   # (Europe 06029EBA) shift run 2 (the jump at 06029EAE)
+main 06029EC4   # (Europe 06029EBC) shift run 2 (the jump at 06029EAE)
+main 06029EC6   # (Europe 06029EBE) shift run 2 (the jump at 06029EAE)
+main 06029EC8   # (Europe 06029EC0) shift run 2 (the jump at 06029EAE)
+main 0602B144   # (Europe 0602B13C) shift run of the jump at 0602B11A
+main 0602B146   # (Europe 0602B13E) shift run of the jump at 0602B11A
+main 0602B148   # (Europe 0602B140) shift run of the jump at 0602B11A
+main 0602B14A   # (Europe 0602B142) shift run of the jump at 0602B11A
+main 0602B14C   # (Europe 0602B144) shift run of the jump at 0602B11A
+main 0602B14E   # (Europe 0602B146) shift run of the jump at 0602B11A
+main 0602B150   # (Europe 0602B148) shift run of the jump at 0602B11A
+main 0602B152   # (Europe 0602B14A) shift run of the jump at 0602B11A
+PRGMOVIE 060BA75C   # (Europe 060BA75C) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA75E   # (Europe 060BA75E) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA760   # (Europe 060BA760) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA762   # (Europe 060BA762) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA764   # (Europe 060BA764) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA766   # (Europe 060BA766) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA768   # (Europe 060BA768) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA76A   # (Europe 060BA76A) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA76C   # (Europe 060BA76C) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA76E   # (Europe 060BA76E) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA770   # (Europe 060BA770) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA772   # (Europe 060BA772) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA774   # (Europe 060BA774) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA776   # (Europe 060BA776) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA778   # (Europe 060BA778) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA77A   # (Europe 060BA77A) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA77C   # (Europe 060BA77C) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA77E   # (Europe 060BA77E) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA780   # (Europe 060BA780) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA782   # (Europe 060BA782) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA784   # (Europe 060BA784) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA786   # (Europe 060BA786) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA788   # (Europe 060BA788) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+PRGMOVIE 060BA78A   # (Europe 060BA78A) the movie decoder's variable shift (jmp @r1 at 060BA72E)
+END 060C2268   # (Europe 060C2350) the same decoder in the ending movie (not seen run)
+END 060C226A   # (Europe 060C2352) the same decoder in the ending movie (not seen run)
+END 060C226C   # (Europe 060C2354) the same decoder in the ending movie (not seen run)
+END 060C226E   # (Europe 060C2356) the same decoder in the ending movie (not seen run)
+END 060C2270   # (Europe 060C2358) the same decoder in the ending movie (not seen run)
+END 060C2272   # (Europe 060C235A) the same decoder in the ending movie (not seen run)
+END 060C2274   # (Europe 060C235C) the same decoder in the ending movie (not seen run)
+END 060C2276   # (Europe 060C235E) the same decoder in the ending movie (not seen run)
+END 060C2278   # (Europe 060C2360) the same decoder in the ending movie (not seen run)
+END 060C227A   # (Europe 060C2362) the same decoder in the ending movie (not seen run)
+END 060C227C   # (Europe 060C2364) the same decoder in the ending movie (not seen run)
+END 060C227E   # (Europe 060C2366) the same decoder in the ending movie (not seen run)
+END 060C2280   # (Europe 060C2368) the same decoder in the ending movie (not seen run)
+END 060C2282   # (Europe 060C236A) the same decoder in the ending movie (not seen run)
+END 060C2284   # (Europe 060C236C) the same decoder in the ending movie (not seen run)
+END 060C2286   # (Europe 060C236E) the same decoder in the ending movie (not seen run)
+END 060C2288   # (Europe 060C2370) the same decoder in the ending movie (not seen run)
+END 060C228A   # (Europe 060C2372) the same decoder in the ending movie (not seen run)
+END 060C228C   # (Europe 060C2374) the same decoder in the ending movie (not seen run)
+END 060C228E   # (Europe 060C2376) the same decoder in the ending movie (not seen run)
+END 060C2290   # (Europe 060C2378) the same decoder in the ending movie (not seen run)
+END 060C2292   # (Europe 060C237A) the same decoder in the ending movie (not seen run)
+END 060C2294   # (Europe 060C237C) the same decoder in the ending movie (not seen run)
+END 060C2296   # (Europe 060C237E) the same decoder in the ending movie (not seen run)
+# handlers called through tables of 16-bit offsets ("mov.w @(r0,rT),r7 ; add rT,r7 ; jsr @r7")
+main 06037AD0   # (Europe 06037B1C) table at 06037B04
+main 06037AD6   # (Europe 06037B22) table at 06037B04
+main 06037ADA   # (Europe 06037B26) table at 06037B04
+main 06037AE0   # (Europe 06037B2C) table at 06037B04
+main 06037AE4   # (Europe 06037B30) table at 06037B04
+main 06037AF4   # (Europe 06037B40) table at 06037B04
+main 06037B8C   # (Europe 06037BD8) table at 06037BB4
+main 06037B94   # (Europe 06037BE0) table at 06037BB4
+main 06037B98   # (Europe 06037BE4) table at 06037BB4
+main 06037BA6   # (Europe 06037BF2) table at 06037BB4
+main 06037BB6   # (Europe 06037C02) table at 06037BB4
+main 06037BC0   # (Europe 06037C0C) table at 06037BB4
+main 06037BCA   # (Europe 06037C16) table at 06037BB4
+main 06037BDC   # (Europe 06037C28) table at 06037BB4
+main 06034D44   # (Europe 06034D90) table at 06034D84
+main 06034D7A   # (Europe 06034DC6) table at 06034D84
+main 06034DB0   # (Europe 06034DFC) table at 06034D84
+main 06034DE6   # (Europe 06034E32) table at 06034D84
+main 06034E24   # (Europe 06034E70) table at 06034D84
+main 06034E66   # (Europe 06034EB2) table at 06034D84
+# others: code reached through pointers kept in data, task handlers stored with mova, returns
+# past an inline string
+main 0603D0A0   # (Europe 0603D0EC) handler next to 0603D0D8
+main 060364E8   # (Europe 06036534) handler (pointer in data)
+main 0604BAAC   # (Europe 0604BB5C) menu routine called through a pointer
+main 0604BB0C   # (Europe 0604BBBC) where 06047A30 returns, past the string after its call (mova at 0604BBAC)
+PRGMOVIE 060C011C   # (Europe 060C011C) resumed there from the top level
+PRG1P 060B9CD0   # (Europe 060B9CD0) task handler stored with mova at 060B9CBA
+PRG1P 060BA754   # (Europe 060BA754) task handler stored with mova at 060BA73C
+# t44: functions met without a translation in a whole play of the game (test 41's missing.txt: it names the
+# last overlay that covers the address; tried here in the overlays of that dream, 7P's found under SEL)
+PRG1M 060C42B8   # (test 41)
+PRG1P 060B9400   # (test 41)
+PRG2P 060BC818   # (test 41)
+PRG2P 060BD0A0   # (test 41)
+PRG3M 060C2684   # (test 41)
+PRG3P 060BB790   # (test 41)
+PRG3P 060BBE4C   # (test 41)
+PRG3P 060BC900   # (test 41)
+PRG3P 060BC96E   # (test 41)
+PRG3P 060BC990   # (test 41)
+PRG3P 060BC9BA   # (test 41)
+PRG3P 060BC9FA   # (test 41)
+PRG3P 060BCA38   # (test 41)
+PRG3P 060BCA9C   # (test 41)
+PRG3P 060BCD50   # (test 41)
+PRG3P 060BCF58   # (test 41)
+PRG3P 060BD050   # (test 41)
+PRG3P 060BD080   # (test 41)
+PRG4M 060C1F70   # (test 41)
+PRG4M 060C1F74   # (test 41)
+PRG4M 060C1F7A   # (test 41)
+PRG4M 060C2670   # (test 41)
+PRG4P 060B06F0   # (test 41)
+PRG4P 060B07D8   # (test 41)
+PRG4P 060B0D1C   # (test 41)
+PRG4P 060B0E88   # (test 41)
+PRG4P 060BC618   # (test 41)
+PRG4P 060BCD18   # (test 41)
+PRG4P 060BD28C   # (test 41)
+PRG5M 060C23B8   # (test 41)
+PRG5M 060C24A2   # (test 41)
+PRG5M 060C24BE   # (test 41)
+PRG5M 060C2E5A   # (test 41)
+PRG5P 060BB5B4   # (test 41)
+PRG5P 060BBCC0   # (test 41)
+PRG5P 060BC5B0   # (test 41)
+PRG5P 060BD134   # (test 41)
+PRG5P 060BF524   # (test 41)
+PRG6M 060C0288   # (test 41)
+PRG6M 060C02EC   # (test 41)
+PRG6M 060C0376   # (test 41)
+PRG6M 060C03D2   # (test 41)
+PRG6M 060C0464   # (test 41)
+PRG6M 060C0484   # (test 41)
+PRG6M 060C0570   # (test 41)
+PRG6P 060B8BBC   # (test 41)
+PRG6P 060B9498   # (test 41)
+PRG6P 060B9D7C   # (test 41)
+PRG6P 060BA37C   # (test 41)
+PRG6P 060BA56C   # (test 41)
+PRG6P 060BA8E0   # (test 41)
+PRG6P 060BE824   # (test 41)
+PRG6P 060BE924   # (test 41)
+PRG6P 060BE95C   # (test 41)
+PRG6P 060BE9C0   # (test 41)
+PRG6P 060BEA60   # (test 41)
+PRG6P 060BED04   # (test 41)
+PRG6P 060BEDB0   # (test 41)
+PRG7M 060C5BA4   # (test 41)
+PRG7M 060C5BAE   # (test 41)
+PRG7M 060C6418   # (test 41)
+PRG7P 060C1398   # (test 41)
+main 0600FE48   # (test 41)
+main 0603D08C   # (test 41)
+main 0603D0B4   # (test 41)
+main 06044770   # (test 41)
+main 06046594   # (test 41)
+main 060465A4   # (test 41)
+main 060465BC   # (test 41)
+main 060465FC   # (test 41)

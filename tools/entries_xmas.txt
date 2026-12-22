@@ -1,0 +1,124 @@
+# Entry points the analysis cannot see (see analyze.py): MODULE ADDRESS [# why]
+main 0600FDBC   # the ground job (slave), queued at 0600FC9C as "mova fn,r0"
+# Interpreter fallbacks seen in host runs (missing.txt), with the siblings of the same computed
+# jumps (12-12-2026); the same code as NiGHTS's (see entries_nights.txt)
+main 0602E578   # shift run 1 (NiGHTS 06029E4C)
+main 0602E57A   # shift run 1 (NiGHTS 06029E4C)
+main 0602E57C   # shift run 1 (NiGHTS 06029E4C)
+main 0602E57E   # shift run 1 (NiGHTS 06029E4C)
+main 0602E580   # shift run 1 (NiGHTS 06029E4C)
+main 0602E582   # shift run 1 (NiGHTS 06029E4C)
+main 0602E584   # shift run 1 (NiGHTS 06029E4C)
+main 0602E586   # shift run 1 (NiGHTS 06029E4C)
+main 0602E5DE   # shift run 2 (NiGHTS 06029EB2)
+main 0602E5E0   # shift run 2 (NiGHTS 06029EB2)
+main 0602E5E2   # shift run 2 (NiGHTS 06029EB2)
+main 0602E5E4   # shift run 2 (NiGHTS 06029EB2)
+main 0602E5E6   # shift run 2 (NiGHTS 06029EB2)
+main 0602E5E8   # shift run 2 (NiGHTS 06029EB2)
+main 0602E5EA   # shift run 2 (NiGHTS 06029EB2)
+main 0602E5EC   # shift run 2 (NiGHTS 06029EB2)
+main 0602F6F8   # shift run (NiGHTS 0602B13C)
+main 0602F6FA   # shift run (NiGHTS 0602B13C)
+main 0602F6FC   # shift run (NiGHTS 0602B13C)
+main 0602F6FE   # shift run (NiGHTS 0602B13C)
+main 0602F700   # shift run (NiGHTS 0602B13C)
+main 0602F702   # shift run (NiGHTS 0602B13C)
+main 0602F704   # shift run (NiGHTS 0602B13C)
+main 0602F706   # shift run (NiGHTS 0602B13C)
+PRGMOVIE 060BA4A4   # the movie decoder's variable shift
+PRGMOVIE 060BA4A6   # the movie decoder's variable shift
+PRGMOVIE 060BA4A8   # the movie decoder's variable shift
+PRGMOVIE 060BA4AA   # the movie decoder's variable shift
+PRGMOVIE 060BA4AC   # the movie decoder's variable shift
+PRGMOVIE 060BA4AE   # the movie decoder's variable shift
+PRGMOVIE 060BA4B0   # the movie decoder's variable shift
+PRGMOVIE 060BA4B2   # the movie decoder's variable shift
+PRGMOVIE 060BA4B4   # the movie decoder's variable shift
+PRGMOVIE 060BA4B6   # the movie decoder's variable shift
+PRGMOVIE 060BA4B8   # the movie decoder's variable shift
+PRGMOVIE 060BA4BA   # the movie decoder's variable shift
+PRGMOVIE 060BA4BC   # the movie decoder's variable shift
+PRGMOVIE 060BA4BE   # the movie decoder's variable shift
+PRGMOVIE 060BA4C0   # the movie decoder's variable shift
+PRGMOVIE 060BA4C2   # the movie decoder's variable shift
+PRGMOVIE 060BA4C4   # the movie decoder's variable shift
+PRGMOVIE 060BA4C6   # the movie decoder's variable shift
+PRGMOVIE 060BA4C8   # the movie decoder's variable shift
+PRGMOVIE 060BA4CA   # the movie decoder's variable shift
+PRGMOVIE 060BA4CC   # the movie decoder's variable shift
+PRGMOVIE 060BA4CE   # the movie decoder's variable shift
+PRGMOVIE 060BA4D0   # the movie decoder's variable shift
+PRGMOVIE 060BA4D2   # the movie decoder's variable shift
+PRGMOVX 060BA460   # the movie decoder's variable shift
+PRGMOVX 060BA462   # the movie decoder's variable shift
+PRGMOVX 060BA464   # the movie decoder's variable shift
+PRGMOVX 060BA466   # the movie decoder's variable shift
+PRGMOVX 060BA468   # the movie decoder's variable shift
+PRGMOVX 060BA46A   # the movie decoder's variable shift
+PRGMOVX 060BA46C   # the movie decoder's variable shift
+PRGMOVX 060BA46E   # the movie decoder's variable shift
+PRGMOVX 060BA470   # the movie decoder's variable shift
+PRGMOVX 060BA472   # the movie decoder's variable shift
+PRGMOVX 060BA474   # the movie decoder's variable shift
+PRGMOVX 060BA476   # the movie decoder's variable shift
+PRGMOVX 060BA478   # the movie decoder's variable shift
+PRGMOVX 060BA47A   # the movie decoder's variable shift
+PRGMOVX 060BA47C   # the movie decoder's variable shift
+PRGMOVX 060BA47E   # the movie decoder's variable shift
+PRGMOVX 060BA480   # the movie decoder's variable shift
+PRGMOVX 060BA482   # the movie decoder's variable shift
+PRGMOVX 060BA484   # the movie decoder's variable shift
+PRGMOVX 060BA486   # the movie decoder's variable shift
+PRGMOVX 060BA488   # the movie decoder's variable shift
+PRGMOVX 060BA48A   # the movie decoder's variable shift
+PRGMOVX 060BA48C   # the movie decoder's variable shift
+PRGMOVX 060BA48E   # the movie decoder's variable shift
+main 0603D3DC   # table at 0603D3C4
+main 0603D3E2   # table at 0603D3C4
+main 0603D3E6   # table at 0603D3C4
+main 0603D3EC   # table at 0603D3C4
+main 0603D3F0   # table at 0603D3C4
+main 0603D400   # table at 0603D3C4
+main 0603D4AC   # table at 0603D488
+main 0603D4B4   # table at 0603D488
+main 0603D4B8   # table at 0603D488
+main 0603D4C6   # table at 0603D488
+main 0603D4D6   # table at 0603D488
+main 0603D4E0   # table at 0603D488
+main 0603D4EA   # table at 0603D488
+main 0603D4FC   # table at 0603D488
+main 060428AC   # handler (NiGHTS 0603D0EC)
+SEL 060C6C90   # menu routine called through a pointer (NiGHTS 0604BB5C)
+PRG1P 060B0020   # called through a pointer
+PRG1PM 060B0020   # called through a pointer
+PRG1PX 060B0020   # called through a pointer
+PRG1PXM 060B0020   # called through a pointer
+PRG2P 060B0020   # called through a pointer
+PRGMOVX 060C0120   # resumed there (the return of the bsr at 060C011C)
+# Interpreter fallbacks seen in Elliot's dream (test 11 on the Vita, host runs walking Elliot): object
+# handlers kept in data (16-bit offset table at 0603A5DC) and task handlers stored with mova
+main 0603BDC8   # object handler (pointer in data)
+main 0603A5E8   # table at 0603A5DC
+main 0603A61E   # table at 0603A5DC
+main 0603A654   # table at 0603A5DC
+main 0603A68A   # table at 0603A5DC
+main 0603A6C8   # table at 0603A5DC
+main 0603A70A   # table at 0603A5DC
+PRG1PX 060B873C   # task handler stored with mova at 060B8724
+PRG1PX 060B915C   # task handler stored with mova at 060B9144
+# t31: the museum's program (PRGMUSE at 060B8000, games.py): a function stored as a pointer (the USA
+# disc's test 26; the same place in this disc's PRGMUSE)
+PRGMUSE 060B80C6   # called through a pointer
+# t44: functions met without a translation in a whole play of the USA disc (test 41), moved to this
+# disc by matching the code around each; the USA address in each comment
+PRG1M 060C4BC4   # (USA 060C4BC4)
+PRG1MX 060C4BC4   # (USA 060C4BC4)
+PRG1PX 060B7E58   # (USA 060B7E58)
+PRG1PXM 060B7E58   # (USA 060B7E58)
+PRGMOVIE 060C0120   # (USA 060C0120)
+main 06042898   # (USA 0604282C)
+main 0604EC78   # (USA 0604EB68)
+main 0604EC88   # (USA 0604EB78)
+main 0604ECA0   # (USA 0604EB90)
+main 0604ECE0   # (USA 0604EBD0)

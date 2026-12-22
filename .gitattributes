@@ -1,0 +1,5 @@
+# LF everywhere (the build scripts run in WSL / Linux), CRLF only for Windows' command files
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.ico binary
+*.png binary

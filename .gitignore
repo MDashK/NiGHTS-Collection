@@ -1,0 +1,34 @@
+# Nothing from the game discs may ever be committed: images, extracted files,
+# generated code (it is made from the game's program), converted data, builds.
+*.bin
+*.cue
+*.zip
+*.iso
+*.wav
+*.ogg
+*.mp4
+*.vpk
+*.elf
+*.self
+*.img
+*.mdf
+*.psp2dmp
+*.suprx
+extracted/
+work/
+gen/
+data/
+build/
+vita/out/
+__pycache__/
+*.pyc
+
+# the converter: builds, and its icon (made from the games' artwork)
+*.exe
+*.dll
+tools/converter/**/bin/
+tools/converter/**/obj/
+tools/converter/native/out/
+tools/converter/publish/
+tools/converter/NightsConv/app.ico
+.vs/

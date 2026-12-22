@@ -1,0 +1,125 @@
+# Christmas NiGHTS (USA disc): tools/entries_xmas.txt's entry points moved to this disc's addresses by
+# matching the code around each (work/ntsc/mapaddr.py --xmas, 20-12-2026); the Europe address in each comment
+main 0600FDB8   # (Europe 0600FDBC) the ground job (slave), queued at 0600FC9C as "mova fn,r0"
+# Interpreter fallbacks seen in host runs (missing.txt), with the siblings of the same computed
+# jumps (12-12-2026); the same code as NiGHTS's (see entries_nights.txt)
+main 0602E530   # (Europe 0602E578) shift run 1 (NiGHTS 06029E4C)
+main 0602E532   # (Europe 0602E57A) shift run 1 (NiGHTS 06029E4C)
+main 0602E534   # (Europe 0602E57C) shift run 1 (NiGHTS 06029E4C)
+main 0602E536   # (Europe 0602E57E) shift run 1 (NiGHTS 06029E4C)
+main 0602E538   # (Europe 0602E580) shift run 1 (NiGHTS 06029E4C)
+main 0602E53A   # (Europe 0602E582) shift run 1 (NiGHTS 06029E4C)
+main 0602E53C   # (Europe 0602E584) shift run 1 (NiGHTS 06029E4C)
+main 0602E53E   # (Europe 0602E586) shift run 1 (NiGHTS 06029E4C)
+main 0602E596   # (Europe 0602E5DE) shift run 2 (NiGHTS 06029EB2)
+main 0602E598   # (Europe 0602E5E0) shift run 2 (NiGHTS 06029EB2)
+main 0602E59A   # (Europe 0602E5E2) shift run 2 (NiGHTS 06029EB2)
+main 0602E59C   # (Europe 0602E5E4) shift run 2 (NiGHTS 06029EB2)
+main 0602E59E   # (Europe 0602E5E6) shift run 2 (NiGHTS 06029EB2)
+main 0602E5A0   # (Europe 0602E5E8) shift run 2 (NiGHTS 06029EB2)
+main 0602E5A2   # (Europe 0602E5EA) shift run 2 (NiGHTS 06029EB2)
+main 0602E5A4   # (Europe 0602E5EC) shift run 2 (NiGHTS 06029EB2)
+main 0602F6B0   # (Europe 0602F6F8) shift run (NiGHTS 0602B13C)
+main 0602F6B2   # (Europe 0602F6FA) shift run (NiGHTS 0602B13C)
+main 0602F6B4   # (Europe 0602F6FC) shift run (NiGHTS 0602B13C)
+main 0602F6B6   # (Europe 0602F6FE) shift run (NiGHTS 0602B13C)
+main 0602F6B8   # (Europe 0602F700) shift run (NiGHTS 0602B13C)
+main 0602F6BA   # (Europe 0602F702) shift run (NiGHTS 0602B13C)
+main 0602F6BC   # (Europe 0602F704) shift run (NiGHTS 0602B13C)
+main 0602F6BE   # (Europe 0602F706) shift run (NiGHTS 0602B13C)
+PRGMOVIE 060BA4A4   # (Europe 060BA4A4) the movie decoder's variable shift
+PRGMOVIE 060BA4A6   # (Europe 060BA4A6) the movie decoder's variable shift
+PRGMOVIE 060BA4A8   # (Europe 060BA4A8) the movie decoder's variable shift
+PRGMOVIE 060BA4AA   # (Europe 060BA4AA) the movie decoder's variable shift
+PRGMOVIE 060BA4AC   # (Europe 060BA4AC) the movie decoder's variable shift
+PRGMOVIE 060BA4AE   # (Europe 060BA4AE) the movie decoder's variable shift
+PRGMOVIE 060BA4B0   # (Europe 060BA4B0) the movie decoder's variable shift
+PRGMOVIE 060BA4B2   # (Europe 060BA4B2) the movie decoder's variable shift
+PRGMOVIE 060BA4B4   # (Europe 060BA4B4) the movie decoder's variable shift
+PRGMOVIE 060BA4B6   # (Europe 060BA4B6) the movie decoder's variable shift
+PRGMOVIE 060BA4B8   # (Europe 060BA4B8) the movie decoder's variable shift
+PRGMOVIE 060BA4BA   # (Europe 060BA4BA) the movie decoder's variable shift
+PRGMOVIE 060BA4BC   # (Europe 060BA4BC) the movie decoder's variable shift
+PRGMOVIE 060BA4BE   # (Europe 060BA4BE) the movie decoder's variable shift
+PRGMOVIE 060BA4C0   # (Europe 060BA4C0) the movie decoder's variable shift
+PRGMOVIE 060BA4C2   # (Europe 060BA4C2) the movie decoder's variable shift
+PRGMOVIE 060BA4C4   # (Europe 060BA4C4) the movie decoder's variable shift
+PRGMOVIE 060BA4C6   # (Europe 060BA4C6) the movie decoder's variable shift
+PRGMOVIE 060BA4C8   # (Europe 060BA4C8) the movie decoder's variable shift
+PRGMOVIE 060BA4CA   # (Europe 060BA4CA) the movie decoder's variable shift
+PRGMOVIE 060BA4CC   # (Europe 060BA4CC) the movie decoder's variable shift
+PRGMOVIE 060BA4CE   # (Europe 060BA4CE) the movie decoder's variable shift
+PRGMOVIE 060BA4D0   # (Europe 060BA4D0) the movie decoder's variable shift
+PRGMOVIE 060BA4D2   # (Europe 060BA4D2) the movie decoder's variable shift
+PRGMOVX 060BA440   # (Europe 060BA460) the movie decoder's variable shift
+PRGMOVX 060BA442   # (Europe 060BA462) the movie decoder's variable shift
+PRGMOVX 060BA444   # (Europe 060BA464) the movie decoder's variable shift
+PRGMOVX 060BA446   # (Europe 060BA466) the movie decoder's variable shift
+PRGMOVX 060BA448   # (Europe 060BA468) the movie decoder's variable shift
+PRGMOVX 060BA44A   # (Europe 060BA46A) the movie decoder's variable shift
+PRGMOVX 060BA44C   # (Europe 060BA46C) the movie decoder's variable shift
+PRGMOVX 060BA44E   # (Europe 060BA46E) the movie decoder's variable shift
+PRGMOVX 060BA450   # (Europe 060BA470) the movie decoder's variable shift
+PRGMOVX 060BA452   # (Europe 060BA472) the movie decoder's variable shift
+PRGMOVX 060BA454   # (Europe 060BA474) the movie decoder's variable shift
+PRGMOVX 060BA456   # (Europe 060BA476) the movie decoder's variable shift
+PRGMOVX 060BA458   # (Europe 060BA478) the movie decoder's variable shift
+PRGMOVX 060BA45A   # (Europe 060BA47A) the movie decoder's variable shift
+PRGMOVX 060BA45C   # (Europe 060BA47C) the movie decoder's variable shift
+PRGMOVX 060BA45E   # (Europe 060BA47E) the movie decoder's variable shift
+PRGMOVX 060BA460   # (Europe 060BA480) the movie decoder's variable shift
+PRGMOVX 060BA462   # (Europe 060BA482) the movie decoder's variable shift
+PRGMOVX 060BA464   # (Europe 060BA484) the movie decoder's variable shift
+PRGMOVX 060BA466   # (Europe 060BA486) the movie decoder's variable shift
+PRGMOVX 060BA468   # (Europe 060BA488) the movie decoder's variable shift
+PRGMOVX 060BA46A   # (Europe 060BA48A) the movie decoder's variable shift
+PRGMOVX 060BA46C   # (Europe 060BA48C) the movie decoder's variable shift
+PRGMOVX 060BA46E   # (Europe 060BA48E) the movie decoder's variable shift
+main 0603D370   # (Europe 0603D3DC) table at 0603D3C4
+main 0603D376   # (Europe 0603D3E2) table at 0603D3C4
+main 0603D37A   # (Europe 0603D3E6) table at 0603D3C4
+main 0603D380   # (Europe 0603D3EC) table at 0603D3C4
+main 0603D384   # (Europe 0603D3F0) table at 0603D3C4
+main 0603D394   # (Europe 0603D400) table at 0603D3C4
+main 0603D440   # (Europe 0603D4AC) table at 0603D488
+main 0603D448   # (Europe 0603D4B4) table at 0603D488
+main 0603D44C   # (Europe 0603D4B8) table at 0603D488
+main 0603D45A   # (Europe 0603D4C6) table at 0603D488
+main 0603D46A   # (Europe 0603D4D6) table at 0603D488
+main 0603D474   # (Europe 0603D4E0) table at 0603D488
+main 0603D47E   # (Europe 0603D4EA) table at 0603D488
+main 0603D490   # (Europe 0603D4FC) table at 0603D488
+main 06042840   # (Europe 060428AC) handler (NiGHTS 0603D0EC)
+SEL 060C6C68   # (Europe 060C6C90) menu routine called through a pointer (NiGHTS 0604BB5C)
+PRG1P 060B0020   # (Europe 060B0020) called through a pointer
+PRG1PM 060B0020   # (Europe 060B0020) called through a pointer
+PRG1PX 060B0020   # (Europe 060B0020) called through a pointer
+PRG1PXM 060B0020   # (Europe 060B0020) called through a pointer
+PRG2P 060B0020   # (Europe 060B0020) called through a pointer
+PRGMOVX 060C0100   # (Europe 060C0120) resumed there (the return of the bsr at 060C011C)
+# Interpreter fallbacks seen in Elliot's dream (test 11 on the Vita, host runs walking Elliot): object
+# handlers kept in data (16-bit offset table at 0603A5DC) and task handlers stored with mova
+main 0603BD5C   # (Europe 0603BDC8) object handler (pointer in data)
+main 0603A57C   # (Europe 0603A5E8) table at 0603A5DC
+main 0603A5B2   # (Europe 0603A61E) table at 0603A5DC
+main 0603A5E8   # (Europe 0603A654) table at 0603A5DC
+main 0603A61E   # (Europe 0603A68A) table at 0603A5DC
+main 0603A65C   # (Europe 0603A6C8) table at 0603A5DC
+main 0603A69E   # (Europe 0603A70A) table at 0603A5DC
+PRG1PX 060B873C   # (Europe 060B873C) task handler stored with mova at 060B8724
+PRG1PX 060B915C   # (Europe 060B915C) task handler stored with mova at 060B9144
+# t31: the museum's program (PRGMUSE at 060B8000, games.py); test 26's missing.txt named it MEKURI (the last
+# overlay found), its code is PRGMUSE's: a function stored as a pointer that the analysis does not see
+PRGMUSE 060B80C6   # (Europe 060B80C6) called through a pointer (test 26)
+# t44: functions met without a translation in a whole play of the game (test 41's missing.txt: it names the
+# last overlay that covers the address; tried here in the overlays of that dream, 7P's found under SEL)
+PRG1M 060C4BC4   # (test 41)
+PRG1MX 060C4BC4   # (test 41)
+PRG1PX 060B7E58   # (test 41)
+PRG1PXM 060B7E58   # (test 41)
+PRGMOVIE 060C0120   # (test 41)
+main 0604282C   # (test 41)
+main 0604EB68   # (test 41)
+main 0604EB78   # (test 41)
+main 0604EB90   # (test 41)
+main 0604EBD0   # (test 41)
