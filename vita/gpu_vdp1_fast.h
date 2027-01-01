@@ -3,7 +3,7 @@
  * runs the same set-up and a C transcription of the shader against vdp1.c's software renderer.
  *
  * A command becomes one or two convex shapes (two for a concave or self-crossing quad, split into
- * triangles). Each shape is drawn as its own polygon: the command's box (gpu_plan.h, clipped to the
+ * triangles), and up to GF_FOLD more where such a quad folds (t50: gf_fold). Each shape is drawn as its own polygon: the command's box (gpu_plan.h, clipped to the
  * frame, the system clipping and an inside user clipping; an outside user clipping cuts it into up
  * to four boxes) cut down to the shape. The shader gets, interpolated over the polygon (all of
  * them affine functions of the pixel centre, x / y in Saturn pixels, pixel (i, j) at (i, j)):
@@ -378,7 +378,76 @@ static int gf_shape_convex(GfShape *s, const Vdp1Cmd *c, double o)
     return 1;
 }
 
-/* The shapes of command c (its texture at ax, ay in the atlas when textured): 0, 1 or 2 */
+/* t50: the fold of a concave or self-crossing quad. The VDP1 draws lines from edge A-D to edge B-C
+ * whatever the quad's outline is; where the quad folds over itself they reach past the outline and end
+ * on a smooth curve (their envelope), which gives the Saturn's models their rounded notches. Until t49
+ * only the outline's triangles were drawn: straight notches (issue 2 on GitHub).
+ * The fold is where the patch's Jacobian J(u, v) = cross(e + g v, f + g u) is 0: a line in u, v that
+ * leaves the patch through two of its edges, at p1 and p2. Its image is a parabola's arc from p1 to p2
+ * that touches both edges there, i.e. the quadratic Bezier curve whose middle point is where those two
+ * edges meet: r, the reflex corner, or the crossing. The dots between r and the arc have two (u, v), one
+ * with each sign of J; the line drawn last shows, the one of larger v: js is its J's sign, known at r.
+ * Drawn as a fan of triangles from r to points of the arc. shared: a blended command, no sample twice. */
+#define GF_FOLD 8
+#define GF_MAXSH (2 + GF_FOLD)
+static int gf_curves = 1;                            /* gpu.c: config vdp1_curves */
+
+/* the half-plane left (o +1) or right (-1) of the line s0 -> s1, m further out (in dots along the minor axis) */
+static int gf_side(GfAff *f, const double *s0, const double *s1, double o, double m)
+{
+    double dx = s1[0] - s0[0], dy = s1[1] - s0[1], dmaj = fabs(dx) > fabs(dy) ? fabs(dx) : fabs(dy);
+    if (dmaj < 1e-9) return 0;
+    f->a = -o * dy / dmaj;
+    f->b = o * dx / dmaj;
+    f->c = -(f->a * s0[0] + f->b * s0[1]) + m;
+    return 1;
+}
+
+static int gf_fold(GfShape *sh, const GfShape *b, const Vdp1Cmd *c, const double *r, const double *p1, const double *p2,
+                   double js, int shared)
+{
+    double wx = fabs(p1[0] - 2.0 * r[0] + p2[0]), wy = fabs(p1[1] - 2.0 * r[1] + p2[1]);
+    double bow = 0.25 * (wx > wy ? wx : wy);          /* from r to the middle of the arc */
+    double area = (p1[0] - r[0]) * (p2[1] - r[1]) - (p1[1] - r[1]) * (p2[0] - r[0]), o = area > 0 ? 1.0 : -1.0;
+    if (bow < 0.5 || area == 0.0) return 0;           /* the edges' own half dot covers it */
+    int k = (int)ceil(sqrt(bow / 0.4)), n = 0;        /* bow / k^2: how far a chord is from the arc */
+    if (k > GF_FOLD) k = GF_FOLD;
+    double q0[2] = {p1[0], p1[1]};
+    for (int i = 1; i <= k; i++) {
+        double t = (double)i / k, t0 = (1 - t) * (1 - t), t1 = 2 * t * (1 - t), t2 = t * t;
+        double q1[2] = {t0 * p1[0] + t1 * r[0] + t2 * p2[0], t0 * p1[1] + t1 * r[1] + t2 * p2[1]};
+        GfShape *s = &sh[n];
+        *s = *b;
+        /* r - q0, q0 - q1 (the arc: a line covers half a dot past it), q1 - r */
+        if (gf_side(&s->cov[0], r, q0, o, i == 1 ? (shared ? -0.5 : 0.5) : 0.0) && gf_side(&s->cov[1], q0, q1, o, 0.5) &&
+            gf_side(&s->cov[2], q1, r, o, i == k ? (shared ? -0.5 : 0.5) : shared ? -1e-6 : 0.0)) {
+            s->ncov = 3;
+            gf_patch_convex(s, c->x, c->y, (r[0] + q0[0] + q1[0]) / 3, (r[1] + q0[1] + q1[1]) / 3, js);
+            n++;
+        }
+        q0[0] = q1[0];
+        q0[1] = q1[1];
+    }
+    return n;
+}
+
+/* J at (u, v) as J0 + Ju u + Jv v, and the patch's point there */
+static void gf_jac(const Vdp1Cmd *c, double j[3])
+{
+    const int16_t *x = c->x, *y = c->y;
+    double ex = x[1] - x[0], ey = y[1] - y[0], fx = x[3] - x[0], fy = y[3] - y[0];
+    double gx = x[0] - x[1] + x[2] - x[3], gy = y[0] - y[1] + y[2] - y[3];
+    j[0] = ex * fy - ey * fx;
+    j[1] = ex * gy - ey * gx;
+    j[2] = gx * fy - gy * fx;
+}
+static void gf_at(const Vdp1Cmd *c, double u, double v, double *p)
+{
+    p[0] = (1 - v) * ((1 - u) * c->x[0] + u * c->x[1]) + v * ((1 - u) * c->x[3] + u * c->x[2]);
+    p[1] = (1 - v) * ((1 - u) * c->y[0] + u * c->y[1]) + v * ((1 - u) * c->y[3] + u * c->y[2]);
+}
+
+/* The shapes of command c (its texture at ax, ay in the atlas when textured): 0 to GF_MAXSH */
 static int gf_shapes(const Vdp1Cmd *c, int scale, int ax, int ay, GfShape *sh)
 {
     GfShape b;
@@ -456,12 +525,25 @@ static int gf_shapes(const Vdp1Cmd *c, int scale, int ax, int ay, GfShape *sh)
         return 1;
     }
     double X, Y;
-    int n = 0;
+    int n = 0, shared = gpu_cmd_blend(c) == GPU_BLEND_HALF || gpu_cmd_blend(c) == GPU_BLEND_SHADOW;
+    double jc[3] = {0, 0, 0};
+    if (gf_curves) gf_jac(c, jc);
     if (gf_crossing(x[1], y[1], x[2], y[2], x[3], y[3], x[0], y[0], &X, &Y)) {
         /* B-C crosses D-A at X: the lines shrink to X and grow again: triangles A B X, X C D */
         double ax1[3] = {x[0], x[1], X}, ay1[3] = {y[0], y[1], Y};
         double ax2[3] = {X, x[2], x[3]}, ay2[3] = {Y, y[2], y[3]};
         int e1[3] = {0, 1, 3}, e2[3] = {1, 2, 3};
+        if (gf_curves && jc[2] != 0.0) {
+            /* the fold goes from A-D (u = 0) to B-C (u = 1); X is at v = a on A-D, at v = b on B-C */
+            double v0 = -jc[0] / jc[2], v1 = -(jc[0] + jc[1]) / jc[2], r[2] = {X, Y}, p1[2], p2[2];
+            double a = gf_linf(x[3] - x[0], y[3] - y[0]) == gf_iabs(x[3] - x[0]) ? (X - x[0]) / (x[3] - x[0]) : (Y - y[0]) / (y[3] - y[0]);
+            double d = gf_linf(x[2] - x[1], y[2] - y[1]) == gf_iabs(x[2] - x[1]) ? (X - x[1]) / (x[2] - x[1]) : (Y - y[1]) / (y[2] - y[1]);
+            if (v0 > 0 && v0 < 1 && v1 > 0 && v1 < 1) {
+                gf_at(c, 0, v0, p1);
+                gf_at(c, 1, v1, p2);
+                n += gf_fold(&sh[n], &b, c, r, p1, p2, (a > d ? jc[0] + jc[2] * a : jc[0] + jc[1] + jc[2] * d) > 0 ? 1.0 : -1.0, shared);
+            }
+        }
         sh[n] = b; n += gf_shape_poly(&sh[n], c, 3, ax1, ay1, e1, 0, 0, 0, 0);
         sh[n] = b; n += gf_shape_poly(&sh[n], c, 3, ax2, ay2, e2, 0, 0, 0, 0);
         return n;
@@ -471,6 +553,16 @@ static int gf_shapes(const Vdp1Cmd *c, int scale, int ax, int ay, GfShape *sh)
         double ax1[3] = {x[0], X, x[3]}, ay1[3] = {y[0], Y, y[3]};
         double ax2[3] = {X, x[1], x[2]}, ay2[3] = {Y, y[1], y[2]};
         int e1[3] = {0, 2, 3}, e2[3] = {0, 1, 2};
+        if (gf_curves && jc[1] != 0.0) {
+            /* the fold goes from A-B (v = 0) to D-C (v = 1); X on D-C (the last line) at u = a */
+            double u0 = -jc[0] / jc[1], u1 = -(jc[0] + jc[2]) / jc[1], r[2] = {X, Y}, p1[2], p2[2];
+            double a = gf_linf(x[2] - x[3], y[2] - y[3]) == gf_iabs(x[2] - x[3]) ? (X - x[3]) / (x[2] - x[3]) : (Y - y[3]) / (y[2] - y[3]);
+            if (u0 > 0 && u0 < 1 && u1 > 0 && u1 < 1) {
+                gf_at(c, u0, 0, p1);
+                gf_at(c, u1, 1, p2);
+                n += gf_fold(&sh[n], &b, c, r, p1, p2, jc[0] + jc[1] * a + jc[2] > 0 ? 1.0 : -1.0, shared);
+            }
+        }
         sh[n] = b; n += gf_shape_poly(&sh[n], c, 3, ax1, ay1, e1, 0, 0, 0, 0);
         sh[n] = b; n += gf_shape_poly(&sh[n], c, 3, ax2, ay2, e2, 0, 0, 0, 0);
         return n;
@@ -483,6 +575,14 @@ static int gf_shapes(const Vdp1Cmd *c, int scale, int ax, int ay, GfShape *sh)
         int ac = x[0] == x[2] && y[0] == y[2], k = ac ? 3 : 2;
         double tx[3] = {x[0], x[1], x[k]}, ty[3] = {y[0], y[1], y[k]};
         int e[3] = {0, ac ? 4 : 1, ac ? 3 : 4};
+        if (gf_curves) {
+            /* the arc from B to D round A (A == C: the last line is D-C, v = 1 there), or from A to C
+             * round B (B == D: the last line is D-C too): both sides of the fold are this region */
+            double r[2] = {x[ac ? 0 : 1], y[ac ? 0 : 1]}, p1[2] = {x[ac ? 1 : 0], y[ac ? 1 : 0]}, p2[2] = {x[k], y[k]};
+            double jl = ac ? jc[0] + jc[1] + jc[2] : jc[0] + jc[2];      /* J at C (1, 1), at D (0, 1) */
+            n = gf_fold(sh, &b, c, r, p1, p2, jl > 0 ? 1.0 : -1.0, 0);
+            if (n) return n;
+        }
         sh[0] = b;
         return ac ? gf_shape_poly(&sh[0], c, 3, tx, ty, e, x[1], y[1], x[3], y[3])
                   : gf_shape_poly(&sh[0], c, 3, tx, ty, e, x[2], y[2], x[0], y[0]);
@@ -505,7 +605,18 @@ static int gf_shapes(const Vdp1Cmd *c, int scale, int ax, int ay, GfShape *sh)
      * cover the samples near the diagonal (an opaque command draws them twice, harmlessly); a
      * blended one would blend them twice, so its diagonal is cut exactly between the two */
     int r0 = reflex, r1 = (reflex + 1) & 3, r2 = (reflex + 2) & 3, r3 = (reflex + 3) & 3;
-    int shared = gpu_cmd_blend(c) == GPU_BLEND_HALF || gpu_cmd_blend(c) == GPU_BLEND_SHADOW;
+    if (gf_curves) {
+        /* the fold cuts corner r off the patch: along its edge of constant v at u = us, along the other at v = vs.
+         * At r itself the corner's own v is 1 (C, D: drawn last) or 0 (A, B: the rest of the quad is) */
+        double ur = r0 == 1 || r0 == 2, vr = r0 >= 2, r[2] = {x[r0], y[r0]}, p1[2], p2[2];
+        double us = jc[1] != 0.0 ? -(jc[0] + jc[2] * vr) / jc[1] : -1.0, vs = jc[2] != 0.0 ? -(jc[0] + jc[1] * ur) / jc[2] : -1.0;
+        if (us > 0 && us < 1 && vs > 0 && vs < 1) {
+            double jr = jc[0] + jc[1] * ur + jc[2] * vr;
+            gf_at(c, us, vr, p1);
+            gf_at(c, ur, vs, p2);
+            n = gf_fold(sh, &b, c, r, p1, p2, (jr > 0) == (r0 >= 2) ? 1.0 : -1.0, shared);
+        }
+    }
     double ax1[3] = {x[r0], x[r1], x[r2]}, ay1[3] = {y[r0], y[r1], y[r2]};
     double ax2[3] = {x[r0], x[r2], x[r3]}, ay2[3] = {y[r0], y[r2], y[r3]};
     int e1[3] = {r0, r1, shared ? 5 : 4}, e2[3] = {shared ? 6 : 4, r2, r3};

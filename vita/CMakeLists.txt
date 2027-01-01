@@ -17,7 +17,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "NiGHTS Collection")
 set(VITA_TITLEID  "NGHT00001")
-set(VITA_VERSION  "01.00")
+set(VITA_VERSION  "01.01")
 
 set(CMAKE_CXX_STANDARD 20)
 get_filename_component(ROOT ${CMAKE_SOURCE_DIR}/.. ABSOLUTE)
@@ -49,7 +49,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${CPU_FLAGS} ${OPT_FLAGS}")
 
 set(ELF_PAD 0 CACHE STRING "bytes of padding at the end of the read-only data (vita/elf_pad.c, vita/build.sh)")
 add_executable(nights
-    vita_main.c gpu.c gpu_vdp2.c launcher.c elf_pad.c ${RT}/vq.c
+    vita_main.c gpu.c gpu_msaa.c gpu_vdp2.c launcher.c elf_pad.c ${RT}/vq.c
     ${RT}/sh2_interp.c ${RT}/mem.c ${RT}/onchip.c ${RT}/rt.c ${RT}/bios.c ${RT}/scu.c ${RT}/scu_dsp.c
     ${RT}/smpc.c ${RT}/vdp1.c ${RT}/vdp2.c ${RT}/vdp2_render.c ${RT}/vdp2_gpu.c ${RT}/vdp2_cache.c ${RT}/diag.c ${RT}/cdblock.c ${RT}/cdda.c ${RT}/game_nights.c ${RT}/game_xmas.c
     ${ROOT}/src/audio/scsp.cpp ${ROOT}/src/audio/snd_saturn.cpp
@@ -87,6 +87,10 @@ target_link_libraries(nights
     png z stdc++ m
     -Wl,--whole-archive pthread -Wl,--no-whole-archive
 )
+
+# t48 (vdp1_msaa): vitaGL's calls of these three go through gpu_msaa.c
+target_link_options(nights PRIVATE -Wl,--wrap=sceGxmBeginScene -Wl,--wrap=sceGxmSetRegionClip
+    -Wl,--wrap=sceGxmShaderPatcherCreateFragmentProgram)
 
 vita_create_self(eboot.bin nights UNSAFE)
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")

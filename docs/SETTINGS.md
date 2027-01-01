@@ -5,7 +5,7 @@
 | Setting | |
 |---|---|
 | `widescreen=1` | play in 16:9; `0`: 4:3 |
-| `polygon_scale=1` | 3D at the Saturn's resolution; `2`: at twice that, slower |
+| `polygon_scale=1` | 3D at the Saturn's resolution; `2` (experimental): the polygons' edges at twice that, too slow for 30 FPS in Mystic Forest and for 60 in some menus |
 | `filter=1` | smooth picture; `0`: sharp dots |
 | `nights_version=auto`, `xmas_version=auto` | with both discs' data the USA one is played; `usa` / `europe` choose |
 | `cd_speed=1` | the Saturn's loading times; `2`: faster |
@@ -44,7 +44,20 @@ it may, skipping one when late (default `1`: a small delay hides a single slow p
 `polygon_scale=1`, the dots where a sprite dot without colour calculation is surely on top, so that
 the backgrounds' and the merge's programs may skip them (the same picture; default `0`: on the Vita
 the GPU ran the programs there anyway, and the marking cost 1-3 ms);
-`polygon_scale=2` draws the 3D at twice the Saturn's resolution;
+`polygon_scale=2` draws the 3D at twice the Saturn's resolution: with `vdp1_msaa=1` (default) the
+VDP1 frame buffer is multisampled, 1024x512 dots whose colours are worked out once for every dot
+of the Saturn (finer edges, the same textures), with `vdp1_msaa=0`, or when the test at the start finds
+that the GPU does it otherwise (in the log), every dot is worked out on its own (finer textures too,
+several times slower); a test that hung the console leaves `shader_cache/msaa_test.txt`, and the starts
+after it do without the part that hung until the file is deleted; `scale_auto=1` uses it in play only, changing where it is not seen (a
+faded picture, or one of another size), and gives it up for the rest of a scene where the GPU keeps being
+late (default `0`: always);
+`merge_plain=0` merges, at both scales, without the short programs for pictures whose sprites are all
+RGB dots, also under one see-through layer as in Mystic Forest (default `1`, the same picture);
+`vdp1_curves=0` ends the quads that fold over themselves on straight lines, as until t49 (default `1`:
+on the Saturn's curve);
+`merge_rgb=0` merges the sprites' RGB dots at `polygon_scale=2` by the word table like the others
+(default `1`: a shorter way for them, the same picture);
 `vdp2_gpu=2` (default) draws the backgrounds on the GPU from a cache of decoded cells, `vdp2_gpu=1`
 with the earlier GPU passes that decode every layer's dot for every picture (slower; also used for
 the rare pictures the cache does not cover, counted in the log's `vdp2 cache:` lines),

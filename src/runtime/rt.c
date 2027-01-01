@@ -647,6 +647,9 @@ void rt_trapa(SH2 *c, uint32_t imm)
 void rt_illegal(SH2 *c, uint32_t a)
 {
     rt_log("FATAL: illegal instruction / address error at %08X (cpu %d, pr %08X)", a, c->id, c->pr);
+    for (int i = 0; i < 16; i += 8)
+        rt_log("  r%-2d %08X %08X %08X %08X %08X %08X %08X %08X", i, c->r[i], c->r[i + 1], c->r[i + 2], c->r[i + 3],
+               c->r[i + 4], c->r[i + 5], c->r[i + 6], c->r[i + 7]);
     host_exit(4);
 }
 

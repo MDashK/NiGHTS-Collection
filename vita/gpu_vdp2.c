@@ -486,16 +486,27 @@ void gpu_vdp2_hide(int buf, const MergeParams *mp)
 /* t28: the priority from which a sprite dot without colour calculation is surely on top in this
  * picture (its highest position priority, 1 at least), or 0 when the dots it covers may not be skipped:
  * vdp2_hide off, polygon_scale 2, a hi-res picture, no sprites, a sprite window */
-static float hide_pmax(const Vdp2CPic *pic)
+static float spr_pmax(const Vdp2CPic *pic)
 {
     const float *sw = pic->u[VDP2C_U_SPRW], *g0 = pic->u[VDP2C_U_G0];
-    if (!dh.on || g0[1] != 512.0f || g0[2] != 0.0f || sw[0] != 1.0f || sw[1] != 0.0f || sw[2] != 1.0f || sw[3] != 0.0f)
+    if (g0[1] != 512.0f || g0[2] != 0.0f || sw[0] != 1.0f || sw[1] != 0.0f || sw[2] != 1.0f || sw[3] != 0.0f)
         return 0.0f;
     float pmax = 1.0f;
     for (int i = 0; i < 5; i++)
         if (pic->u[VDP2C_U_A + i][0] > 0.5f && pic->u[VDP2C_U_A + i][3] > pmax) pmax = pic->u[VDP2C_U_A + i][3];
     return pmax;
 }
+static float spr_p2(const Vdp2CPic *pic)
+{
+    float a = 0.0f, b = 0.0f;
+    for (int i = 0; i < 5; i++) {
+        float p = pic->u[VDP2C_U_A + i][0] > 0.5f ? pic->u[VDP2C_U_A + i][3] : 0.0f;
+        if (p > a) b = a, a = p;
+        else if (p > b) b = p;
+    }
+    return b;
+}
+static float hide_pmax(const Vdp2CPic *pic) { return dh.on ? spr_pmax(pic) : 0.0f; }
 
 /* t28: "vdp2 hide" into the planes target (bound), its depth test set for the walk drawn next: 1, or
  * 0 when this picture does not allow it (hide_pmax 0) or the planes target has no depth buffer */
@@ -693,6 +704,8 @@ void gpu_vdp2_compose_cache(const Vdp2CPic *pic)
                 lut_us += sceKernelGetProcessTimeWide() - tl;
                 lut_n++;
             }
+            pk.spr_pmax = spr_pmax(pic);
+            pk.spr_p2 = spr_p2(pic);
             pk.hide_pmax = hide_pmax(pic);              /* t28: the merge's own hide (vdp2_hide) */
             gpu_int_planes_packed(pl_tex, w, h, &pk);
             have_planes = 1;

@@ -33,6 +33,9 @@ typedef struct {
     GLuint vcram, vline;
     GLuint vlut;                    /* t25: the decode table (gpu_unpack.h pk_lut_build) */
     float pm[4], pp[4], pm4[4], po[5][4];
+    float spr_pmax;                 /* t50: the highest priority of the picture's background positions (at least 1),
+                                     * 0 with a sprite window or in a hi-res picture (gpu_merge.h gm_plain) */
+    float spr_p2;                   /* t51: the second highest (0: one position; gm_over) */
     float hide_pmax;                /* t28 (vdp2_hide): > 0, the merge may skip the dots whose sprite dot has
                                      * no colour calculation and at least this priority (no sprite window,
                                      * low resolution); 0: every dot */

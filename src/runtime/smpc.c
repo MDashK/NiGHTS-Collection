@@ -24,8 +24,9 @@ void smpc_reset(void)
 static uint8_t bcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
 
 /* ---- the code of the title screen (t45): X (the Vita's triangle) seven times ------------------
- * From then until the game is closed the stages' clock stands still, and in Christmas NiGHTS every
- * present is open (recomp.py WS_TUNE 'cheatkeep', 'cheategg', 'cheatbits'). The title screen's own task
+ * From then until the game is closed the stages' clock stands still, the alarm clock that hunts the
+ * child on foot never comes (t48), and in Christmas NiGHTS every present is open (recomp.py WS_TUNE
+ * 'cheatkeep', 'cheatground', 'cheatbits'). The title screen's own task
  * calls rt_title_tick() at each of its pictures: the presses count only while it does. */
 int rt_cheat;
 static int title_left, title_presses, title_sound;
@@ -39,7 +40,7 @@ static void title_code(uint32_t b)              /* at each read of the pad, once
     title_left--;
     if (rt_cheat || !(down & (1u << 6)) || ++title_presses < 7) return;
     rt_cheat = title_sound = 1;
-    rt_log("the title screen's code: unlimited time%s", game && !strncmp(game->id, "xmas", 4) ? ", all the presents" : "");
+    rt_log("the title screen's code: unlimited time, no alarm clock%s", game && !strncmp(game->id, "xmas", 4) ? ", all the presents" : "");
 }
 
 /* effect: the game's routine for the effects (r4 = 7, r5 = 1, r6 = 0: the sound of START) */

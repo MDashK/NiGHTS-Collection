@@ -48,7 +48,7 @@ unsigned int sceUserMainThreadStackSize = 4 * 1024 * 1024;   /* the main thread 
 
 #define DATA_ROOT "ux0:data/NightsCollection"
 static char data_dir[256];
-static int cfg_dsp, cfg_filter, cfg_scale, cfg_check, cfg_helpers, cfg_vdp2_gpu, cfg_gpu_timing, cfg_timed_pics;   /* settings (load_config, below) */
+static int cfg_dsp, cfg_filter, cfg_scale, cfg_check, cfg_helpers, cfg_vdp2_gpu, cfg_gpu_timing, cfg_timed_pics, cfg_curves;   /* settings (load_config, below) */
 static int cfg_dead_lists, cfg_vram_pages, cfg_gc_core, cfg_return_drain;
 
 const char *host_data_path(void) { return data_dir; }
@@ -1700,7 +1700,7 @@ static int cfg_gpu_timing = 1;              /* 1: the swap figures, once at star
                                              * waits for the GPU: a picture of ~100 ms, a visible stop; test 10) */
 /* t39 (config timed_pictures, default 0): with gpu_timing=1, the timed pictures (once in play, up to 3 more in
  * slow scenes): each stops the game 0.1-0.25 s (test 35: 239 ms at the start of play). 1: on, as until t38 */
-static int cfg_timed_pics = 0;
+static int cfg_timed_pics = 0, cfg_curves = 1;
 static int cfg_dead_lists = 1;              /* 1: VDP1 lists erased before any picture shows them are not drawn */
 static int cfg_vram_pages = 1;              /* 1: the GPU's VRAM texture written by changed 2 KB pages, 0 all of it */
 static int cfg_gc_core = -1;                /* vitaGL's garbage collector thread: -1 vitaGL's choice, 0-2 that core */
@@ -1736,7 +1736,8 @@ static void load_config(void)
                   "sound_dsp=2\n"
                   "# filter=1: smooth picture, 0: sharp dots\n"
                   "filter=1\n"
-                  "# polygon_scale=1: 3D at the Saturn's resolution, 2: at twice that (slower, not 30 fps in play)\n"
+                  "# polygon_scale=1: 3D at the Saturn's resolution, 2: at twice that\n"
+                  "# (experimental: some dreams and menus run slower)\n"
                   "polygon_scale=1\n"
                   "# widescreen=1: play in 16:9 (the scene drawn wider, the HUD at the edges), 0: 4:3\n"
                   "widescreen=1\n"
@@ -1785,6 +1786,11 @@ static void load_config(void)
         else if (sscanf(line, "vdp1_spec=%d", &v) == 1) gpu_vdp1_spec = v != 0;
         else if (sscanf(line, "vdp1_nodiscard=%d", &v) == 1) gpu_vdp1_nd = v != 0;
         else if (sscanf(line, "vdp1_join=%d", &v) == 1) gpu_vdp1_join = v != 0;
+        else if (sscanf(line, "vdp1_msaa=%d", &v) == 1) gpu_vdp1_msaa = v != 0;
+        else if (sscanf(line, "scale_auto=%d", &v) == 1) gpu_scale_auto = v != 0;
+        else if (sscanf(line, "merge_rgb=%d", &v) == 1) gpu_merge_rgb = v != 0;
+        else if (sscanf(line, "merge_plain=%d", &v) == 1) gpu_merge_plain = v != 0;
+        else if (sscanf(line, "vdp1_curves=%d", &v) == 1) gpu_set_curves(cfg_curves = v != 0);
         else if (sscanf(line, "vsync=%d", &v) == 1) cfg_vsync = v != 0;
         else if (sscanf(line, "pace_buffer=%d", &v) == 1) cfg_pace_buf = v != 0;
         else if (sscanf(line, "pace_latency=%d", &v) == 1) cfg_pace_lat = v < 3 ? 3 : v > 8 ? 8 : v;
@@ -1879,12 +1885,12 @@ static int game_thread(SceSize args, void *argp)
     }
     rt_log("settings: sound_dsp=%d filter=%d polygon_scale=%d gpu_check=%d helpers=%d vdp2_gpu=%d gpu_timing=%d vdp1_affine=%d "
            "dead_lists=%d vram_pages=%d screen_bars=%d vgl_gc_core=%d merge_table=%d merge_skip=%d merge_direct=%d atlas_pool=%d "
-           "return_drain=%d sound_idle=%d tex_cache=%d pace=%d cd_speed=%d widescreen=%d vdp2_t2_read=%d vdp2_sprite_skip=%d vdp2_spec=%d vdp2_line_vary=%d tex_swizzle=%d sound_record=%d diag_capture=%d vdp1_hold=%d merge_vary=%d sound_fx_high=%d sound_fx_core3=%d vdp2_fused=%d vdp1_spec=%d vdp1_nodiscard=%d vsync=%d merge_one=%d vdp2_hide=%d nights_version=%s xmas_version=%s timed_pictures=%d pace_buffer=%d pace_latency=%d vdp1_join=%d", cfg_dsp,
+           "return_drain=%d sound_idle=%d tex_cache=%d pace=%d cd_speed=%d widescreen=%d vdp2_t2_read=%d vdp2_sprite_skip=%d vdp2_spec=%d vdp2_line_vary=%d tex_swizzle=%d sound_record=%d diag_capture=%d vdp1_hold=%d merge_vary=%d sound_fx_high=%d sound_fx_core3=%d vdp2_fused=%d vdp1_spec=%d vdp1_nodiscard=%d vsync=%d merge_one=%d vdp2_hide=%d nights_version=%s xmas_version=%s timed_pictures=%d pace_buffer=%d pace_latency=%d vdp1_join=%d vdp1_msaa=%d scale_auto=%d merge_rgb=%d merge_plain=%d vdp1_curves=%d", cfg_dsp,
            cfg_filter, cfg_scale, cfg_check, cfg_helpers,
            cfg_vdp2_gpu, cfg_gpu_timing, gpu_vdp1_affine, cfg_dead_lists, cfg_vram_pages, gpu_screen_bars, cfg_gc_core,
            gpu_merge_table, gpu_merge_skip, gpu_merge_direct, gpu_atlas_pool, cfg_return_drain, cfg_sound_idle, gpu_tex_cache,
            cfg_pace, cfg_cd_speed, cfg_ws, gpu_vdp2_t2_read, gpu_vdp2_sprite_skip, gpu_vdp2_spec, gpu_vdp2_line_vary, gpu_tex_swizzle, cfg_sound_record, cfg_diag_capture, cfg_vdp1_hold, gpu_merge_vary, cfg_fx_high, cfg_fx_core3, gpu_vdp2_fused, gpu_vdp1_spec, gpu_vdp1_nd, cfg_vsync,
-           gpu_merge_one, gpu_vdp2_hide_on, cfg_nights_version, cfg_xmas_version, cfg_timed_pics, cfg_pace_buf, cfg_pace_lat, gpu_vdp1_join);
+           gpu_merge_one, gpu_vdp2_hide_on, cfg_nights_version, cfg_xmas_version, cfg_timed_pics, cfg_pace_buf, cfg_pace_lat, gpu_vdp1_join, gpu_vdp1_msaa, gpu_scale_auto, gpu_merge_rgb, gpu_merge_plain, cfg_curves);
     if (cfg_unknown[0]) rt_log("settings: config.txt's lines not understood (ignored): %s", cfg_unknown);
     if (cfg_migrated)
         rt_log("settings: config.txt of an earlier version: its vdp2_gpu=1 (the earlier default) was read and written back as "

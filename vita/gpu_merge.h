@@ -169,6 +169,85 @@ vec4 hi_px(float ox, float oy)
 }
 )
 
+/* t48 (polygon_scale=2): pass HI with a short way for what play draws: in both games' stages every sprite
+ * dot is an RGB word (its MSB set) without colour calculation, all of one priority. Such a dot on top
+ * needs neither table: its colour is its three channels widened, as the colour table's RGB rows. u_rgb.x
+ * (gm_rgb_top): what a dot's LO meta byte must stay below for that, or -1 when RGB words are not that
+ * simple in this picture; every other dot goes through hi_px. The same picture. */
+MERGE_CODE(merge_core_hi_rgb,
+vec4 hi_px_rgb(float ox, float oy)
+{
+    vec4 fw = fb_texel(ox * u_geo.y, oy * u_geo.y);
+    if (fw.a > 0.25) {
+        vec4 lo = lo_texel(floor(ox * u_geo.x), floor(oy * u_geo.x));
+        if (u_rgb.x > lo.a) {
+            float r5 = floor(fw.r * 31.875 + 0.0625);
+            float g5 = floor(fw.g * 31.875 + 0.0625);
+            float b5 = floor(fw.b * 31.875 + 0.0625);
+            return mk4(clamp((r5 * 8.0 + floor(r5 * 0.25)) / 255.0 + u_coff.x, 0.0, 1.0) + 0.00098,
+                       clamp((g5 * 8.0 + floor(g5 * 0.25)) / 255.0 + u_coff.y, 0.0, 1.0) + 0.00098,
+                       clamp((b5 * 8.0 + floor(b5 * 0.25)) / 255.0 + u_coff.z, 0.0, 1.0) + 0.00098, 1.0);
+        }
+    }
+    return hi_px(ox, oy);
+}
+)
+
+/* t50 (polygon_scale=2): pass HI where the frame buffer holds nothing but word 0 and RGB words, these of a
+ * priority no background exceeds and without colour calculation (gm_plain): play, but for the boxes of
+ * the few commands that draw palette words, which the programs above draw again over this one (gpu.c).
+ * Two reads and no table, a tenth of hi_px. 8 c + floor(c / 4) = floor(8.25 c). The same picture. */
+MERGE_CODE(merge_core_hi_plain,
+vec4 hi_px_plain(float ox, float oy)
+{
+    vec4 fw = fb_texel(ox * u_geo.y, oy * u_geo.y);
+    if (fw.a > 0.25) {
+        return mk4(clamp(floor(floor(fw.r * 31.875 + 0.0625) * 8.25) / 255.0 + u_coff.x, 0.0, 1.0) + 0.00098,
+                   clamp(floor(floor(fw.g * 31.875 + 0.0625) * 8.25) / 255.0 + u_coff.y, 0.0, 1.0) + 0.00098,
+                   clamp(floor(floor(fw.b * 31.875 + 0.0625) * 8.25) / 255.0 + u_coff.z, 0.0, 1.0) + 0.00098, 1.0);
+    }
+    vec4 lo = lo_texel(floor(ox * u_geo.x), floor(oy * u_geo.x));
+    return mk4(lo.r + 0.00098, lo.g + 0.00098, lo.b + 0.00098, 1.0);
+}
+)
+
+/* t51 (polygon_scale=2): play where one background lies over the sprites (Mystic Forest: a see-through
+ * layer over the whole picture), RGB sprites as in merge_core_hi_plain (gm_over). hi_px then decoded T1
+ * again for each of a picture dot's four dots. Pass OV ("merge over") writes once per picture dot
+ * what a sprite dot there blends with: T1's colour and, in A, the weight (0-32) of what is under it;
+ * black and 32 where the sprite is on top. merge_core_hi_over: m_mix with them. */
+MERGE_CODE(merge_core_ov,
+vec4 ov_px(float x, float y)
+{
+    vec4 a1 = pl_texel(x, y);
+    float m1 = m_b8(a1.a);
+    float h1 = floor(m1 * 0.125);
+    if (m1 - h1 * 8.0 < u_ov.x + 0.5) return mk4(0.00098, 0.00098, 0.00098, 0.12647059);
+    float n1 = floor(h1 * 0.5);
+    float wu = h1 - n1 * 2.0 > 0.5 ? layer_wu(n1) : 0.0;
+    return mk4(a1.r + 0.00098, a1.g + 0.00098, a1.b + 0.00098, (wu + 0.25) / 255.0);
+}
+)
+MERGE_CODE(merge_core_hi_over,
+float ov_mix(float a, float f, float off, float wt, float wu)
+{
+    float s = clamp(floor(floor(f * 31.875 + 0.0625) * 8.25) / 255.0 + off, 0.0, 1.0);
+    return min(floor((floor(a * 255.0 + 0.5) * wt + s * 255.0 * wu) * 0.03125 + 0.0078125), 255.0) / 255.0 + 0.00098;
+}
+vec4 hi_px_over(float ox, float oy)
+{
+    vec4 fw = fb_texel(ox * u_geo.y, oy * u_geo.y);
+    if (fw.a > 0.25) {
+        vec4 ov = ov_texel(floor(ox * u_geo.x), floor(oy * u_geo.x));
+        float wu = floor(ov.a * 255.0 + 0.5);
+        float wt = 32.0 - wu * u_coff.w;
+        return mk4(ov_mix(ov.r, fw.r, u_coff.x, wt, wu), ov_mix(ov.g, fw.g, u_coff.y, wt, wu), ov_mix(ov.b, fw.b, u_coff.z, wt, wu), 1.0);
+    }
+    vec4 lo = lo_texel(floor(ox * u_geo.x), floor(oy * u_geo.x));
+    return mk4(lo.r + 0.00098, lo.g + 0.00098, lo.b + 0.00098, 1.0);
+}
+)
+
 /* ---- the CPU side (gpu.c, and the host's check) ------------------------------------------------------ */
 /* what the word table depends on, in a canonical form (the table is rebuilt when it changes) */
 typedef struct {
@@ -284,6 +363,33 @@ static inline void gm_uniforms(const MergeParams *mp, int os, int scale, float g
     lw1[1] = nadd;
     lw1[2] = 0.0f;
     lw1[3] = 0.0f;
+}
+
+/* u_rgb.x of merge_core_hi_rgb: hi_px's test of the top dot (d.b > lo.a + 0.02) for an RGB word, when
+ * RGB words are sprite dots without colour calculation; else -1 */
+static inline float gm_rgb_top(const MergeParams *mp)
+{
+    GmLutKey k;
+    gm_lut_key(mp, &k);
+    if (!k.spclmd) return -1.0f;
+    uint32_t e = gm_lut_entry(&k, 0x8000u);
+    if ((e >> 24) != 0 || ((e >> 16) & 255u) == 15u) return -1.0f;
+    return (float)((e >> 16) & 255u) / 255.0f - 0.02f;
+}
+
+/* whether merge_core_hi_plain serves the RGB words of a picture whose backgrounds' highest priority is
+ * pmax (at least 1; 0: not known, or a sprite window) */
+static inline int gm_plain(const MergeParams *mp, float pmax)
+{
+    return pmax > 0.0f && !mp->spr_half && gm_rgb_top(mp) > 0.0f && (float)(mp->rgb_sprite_prio & 7) >= pmax;
+}
+
+/* whether pass OV and merge_core_hi_over serve them instead: pmax above the sprites, and no other
+ * background (p2: the second highest priority), so that under T1 there the sprite always shows */
+static inline int gm_over(const MergeParams *mp, float pmax, float p2)
+{
+    float rp = (float)(mp->rgb_sprite_prio & 7);
+    return pmax > rp && p2 <= rp && !mp->spr_half && gm_rgb_top(mp) > 0.0f;
 }
 
 #ifndef MERGE_SHADERS_AS_C
@@ -618,7 +724,83 @@ static const char fs_merge_hide[] =
     "                        clamp(sc.b + u_coff.z, 0.0, 1.0) + 0.00098, 1.0);\n"
     "}\n";
 
+/* t48: the mains of "merge hi" with merge_core_hi_rgb */
+static const char fs_mhi_main_rgb[] =
+    "void main()\n"
+    "{\n"
+    "    vec2 op = floor(v_uv);\n"
+    "    gl_FragColor = hi_px_rgb(op.x, op.y);\n"
+    "}\n";
+static const char fs_mhi_main_vary_rgb[] =
+    "void main()\n"
+    "{\n"
+    "    g_lo = texture2D(u_lo, v_lo);\n"
+    "    g_fb = texture2D(u_fb, v_fbc);\n"
+    "    vec2 op = floor(v_uv);\n"
+    "    gl_FragColor = hi_px_rgb(op.x, op.y);\n"
+    "}\n";
+
 /* append a stringified core, one statement per line (error messages get useful line numbers) */
+/* t52: vs_mhi_vary for the fragment programs that do not use v_uv. vitaGL pairs the varyings of the two
+ * shaders by their place, not their name: both must declare the same ones in the same order
+ * (work/t51/vary.c). With vs_mhi_vary, v_lo got the dots' numbers and v_fbc the LO target's
+ * coordinates (test 46: sprites 704 / 512 too wide, backgrounds black) */
+static const char vs_mhi_plain[] =
+    "attribute vec2 a_xy;\n"
+    "attribute vec2 a_uv;\n"
+    "uniform vec4 u_vgeo;\n"
+    "varying vec2 v_lo;\n"
+    "varying vec2 v_fbc;\n"
+    "void main()\n"
+    "{\n"
+    "    v_lo = vec2(a_uv.x * u_vgeo.x * 0.0014204545454545455, a_uv.y * u_vgeo.x * 0.00390625);\n"
+    "    float hb = 0.5 * (u_vgeo.y - 1.0);\n"
+    "    v_fbc = vec2((a_uv.x * u_vgeo.y - hb) * u_vgeo.z, (a_uv.y * u_vgeo.y - hb) * u_vgeo.w);\n"
+    "    gl_Position = vec4(a_xy.x, a_xy.y, 0.0, 1.0);\n"
+    "}\n";
+/* t50: "merge hi" with merge_core_hi_plain alone (vertex program vs_mhi_plain) */
+static const char fs_mhi_plain_glue[] =
+    "precision highp float;\n"
+    "uniform sampler2D u_lo;\n"
+    "uniform sampler2D u_fb;\n"
+    "uniform vec4 u_coff;\n"
+    "varying vec2 v_lo;\n"
+    "varying vec2 v_fbc;\n"
+    "const vec4 u_geo = vec4(1.0, 1.0, 1.0, 1.0);\n"
+    "vec4 g_lo;\n"
+    "vec4 g_fb;\n"
+    "vec4 mk4(float a, float b, float c, float d) { return vec4(a, b, c, d); }\n"
+    "vec4 lo_texel(float x, float y) { return g_lo; }\n"
+    "vec4 fb_texel(float x, float y) { return g_fb; }\n";
+static const char fs_mhi_plain_main[] =
+    "void main()\n"
+    "{\n"
+    "    g_lo = texture2D(u_lo, v_lo);\n"
+    "    g_fb = texture2D(u_fb, v_fbc);\n"
+    "    gl_FragColor = hi_px_plain(0.0, 0.0);\n"
+    "}\n";
+/* t51: "merge over" (vertex program vs_mlo_vary, packed planes) and "merge hi" under a layer */
+static const char fs_mov_glue[] = "uniform vec4 u_ov;\n";
+static const char fs_mov_main[] =
+    "void main()\n"
+    "{\n"
+    "    g_t1 = texture2D(u_pl, v_t1);\n"
+    "    vec2 pp = floor(v_uv);\n"
+    "    g_d1 = pk_t1(floor(g_t1 * 255.0 + 0.5), pp.y) / 255.0;\n"
+    "    gl_FragColor = ov_px(pp.x, pp.y);\n"
+    "}\n";
+static const char fs_mhi_over_glue[] =
+    "uniform sampler2D u_ovt;\n"
+    "vec4 g_ov;\n"
+    "vec4 ov_texel(float x, float y) { return g_ov; }\n";
+static const char fs_mhi_over_main[] =
+    "void main()\n"
+    "{\n"
+    "    g_lo = texture2D(u_lo, v_lo);\n"
+    "    g_ov = texture2D(u_ovt, v_lo);\n"
+    "    g_fb = texture2D(u_fb, v_fbc);\n"
+    "    gl_FragColor = hi_px_over(0.0, 0.0);\n"
+    "}\n";
 static inline void gm_cat_core(char *buf, size_t n, const char *core)
 {
     size_t k = strlen(buf);
@@ -648,8 +830,99 @@ static inline size_t gm_fs_source_one(char *buf, size_t n)
     size_t len = strlen(buf);
     return len + 1 < n ? len : 0;
 }
+static inline size_t gm_fs_source_plain(char *buf, size_t n)
+{
+    if (n < 2) return 0;
+    snprintf(buf, n, "%s", fs_mhi_plain_glue);
+    gm_cat_core(buf, n, merge_core_hi_plain);
+    snprintf(buf + strlen(buf), n - strlen(buf), "%s", fs_mhi_plain_main);
+    size_t len = strlen(buf);
+    return len + 1 < n ? len : 0;
+}
+
+/* t51: k = 0 "merge over", 1 "merge hi" under a layer */
+static inline size_t gm_fs_source_over(int k, char *buf, size_t n)
+{
+    if (n < 2) return 0;
+    if (k) {
+        snprintf(buf, n, "%s%s", fs_mhi_plain_glue, fs_mhi_over_glue);
+        gm_cat_core(buf, n, merge_core_hi_over);
+    } else {
+        snprintf(buf, n, "%s%s%s", fs_mlo_glue_pk_vary, fs_mov_glue, fs_pk_glue);
+        gm_cat_core(buf, n, unpack_core);
+        snprintf(buf + strlen(buf), n - strlen(buf), "%s", fs_pk_pl_lo);
+        gm_cat_core(buf, n, merge_core_common);
+        gm_cat_core(buf, n, merge_core_ov);
+    }
+    snprintf(buf + strlen(buf), n - strlen(buf), "%s", k ? fs_mhi_over_main : fs_mov_main);
+    size_t len = strlen(buf);
+    return len + 1 < n ? len : 0;
+}
+
+/* t53 (polygon_scale=1): the merge in one pass for the pictures gm_plain (over = 0) or gm_over (1) serves:
+ * merge_core_hi_plain / merge_core_hi_over, whose LO and OV texels are worked out where they are asked for
+ * (kept to bytes, as their targets would). So a dot decodes what shows there: nothing of the
+ * backgrounds under a sprite on top, T1 alone under a see-through layer, T1 and T2 where there is no sprite
+ * ("merge in one pass" decodes both for every dot). Vertex program vs_mone_vary; the same picture. */
+static const char fs_mone_short_glue[] =
+    "precision highp float;\n"
+    "uniform sampler2D u_pl;\n"
+    "uniform sampler2D u_fb;\n"
+    "uniform vec4 u_coff;\n"
+    "uniform vec4 u_lw0;\n"
+    "uniform vec4 u_lw1;\n"
+    "uniform vec4 u_ov;\n"
+    "varying vec2 v_uv;\n"
+    "varying vec2 v_t1;\n"
+    "varying vec2 v_fbc;\n"
+    "const vec4 u_geo = vec4(1.0, 1.0, 1.0, 1.0);\n"
+    "vec4 g_w;\n"
+    "vec4 g_fb;\n"
+    "vec4 mk4(float a, float b, float c, float d) { return vec4(a, b, c, d); }\n"
+    "vec4 fb_texel(float x, float y) { return g_fb; }\n";
+static const char fs_mone_short_lo[] =
+    "vec4 lo_texel(float x, float y)\n"
+    "{\n"
+    "    g_d1 = pk_t1(g_w, y) / 255.0;\n"
+    "    g_d2 = pk_t2(g_w, y) / 255.0;\n"
+    "    return floor(lo_px(x, y) * 255.0) / 255.0;\n"
+    "}\n";
+static const char fs_mone_short_ov[] =
+    "vec4 ov_texel(float x, float y)\n"
+    "{\n"
+    "    g_d1 = pk_t1(g_w, y) / 255.0;\n"
+    "    return floor(ov_px(x, y) * 255.0) / 255.0;\n"
+    "}\n";
+static inline size_t gm_fs_source_one_short(int over, char *buf, size_t n)
+{
+    if (n < 2) return 0;
+    snprintf(buf, n, "%s%s", fs_mone_short_glue, fs_pk_glue);
+    gm_cat_core(buf, n, unpack_core);
+    snprintf(buf + strlen(buf), n - strlen(buf), "%s", fs_pk_pl_lo);
+    gm_cat_core(buf, n, merge_core_common);
+    gm_cat_core(buf, n, merge_core_lo);
+    snprintf(buf + strlen(buf), n - strlen(buf), "%s", fs_mone_short_lo);
+    if (over) {
+        gm_cat_core(buf, n, merge_core_ov);
+        snprintf(buf + strlen(buf), n - strlen(buf), "%s", fs_mone_short_ov);
+    }
+    gm_cat_core(buf, n, over ? merge_core_hi_over : merge_core_hi_plain);
+    snprintf(buf + strlen(buf), n - strlen(buf),
+             "void main()\n"
+             "{\n"
+             "    g_w = floor(texture2D(u_pl, v_t1) * 255.0 + 0.5);\n"
+             "    g_fb = texture2D(u_fb, v_fbc);\n"
+             "    vec2 pp = floor(v_uv);\n"
+             "    gl_FragColor = %s(pp.x, pp.y);\n"
+             "}\n", over ? "hi_px_over" : "hi_px_plain");
+    size_t len = strlen(buf);
+    return len + 1 < n ? len : 0;
+}
+
+/* t48: k = 2: "merge hi" with the short way of merge_core_hi_rgb (its uniform u_rgb) */
 static inline size_t gm_fs_source(int k, int vary, int packed, char *buf, size_t n)
 {
+    int rgb = k == 2;
     if (n < 2) return 0;
     if (packed) {
         /* glue, the decoder's glue and the decoder (gpu_unpack.h), pl_texel through it */
@@ -661,8 +934,12 @@ static inline size_t gm_fs_source(int k, int vary, int packed, char *buf, size_t
     }
     gm_cat_core(buf, n, merge_core_common);
     gm_cat_core(buf, n, k ? merge_core_hi : merge_core_lo);
+    if (rgb) {
+        snprintf(buf + strlen(buf), n - strlen(buf), "uniform vec4 u_rgb;\n");
+        gm_cat_core(buf, n, merge_core_hi_rgb);
+    }
     snprintf(buf + strlen(buf), n - strlen(buf), "%s",
-             vary ? (k ? fs_mhi_main_vary : (packed ? fs_mlo_main_pk_vary : fs_mlo_main_vary))
+             rgb ? (vary ? fs_mhi_main_vary_rgb : fs_mhi_main_rgb) : vary ? (k ? fs_mhi_main_vary : (packed ? fs_mlo_main_pk_vary : fs_mlo_main_vary))
                   : (k ? fs_mhi_main : (packed ? fs_mlo_main_pk : fs_mlo_main)));
     size_t len = strlen(buf);
     return len + 1 < n ? len : 0;

@@ -65,6 +65,23 @@ extern int gpu_merge_table, gpu_merge_skip, gpu_merge_direct;
  * passes. gpu_init falls back to 0 when it does not build. */
 extern int gpu_merge_one;
 
+/* polygon_scale=2 (t48), set before gpu_init:
+ * vdp1_msaa: 1 (default) the frame buffers of scale 2 are multisampled (gpu_msaa.h): the polygons' edges
+ *   at 1024 x 512, their programs run once per dot of the Saturn; 0 every one of the 1024 x 512 dots
+ *   by a program run of its own (textures seen at scale 2 too, several times slower). gpu_init falls
+ *   back to 0 when its test finds that the GPU places the samples otherwise.
+ * scale_auto: 1 scale 2 in play, 1 in the menus and where the GPU cannot keep up (gpu_auto.h); 0 (default, t53) always 2 */
+extern int gpu_vdp1_msaa, gpu_scale_auto;
+/* t48: 1 (default) the merge at scale 2 takes RGB sprite dots without the word table (gpu_merge.h
+ * merge_core_hi_rgb: fewer reads, but a longer program); 0 all by the table */
+extern int gpu_merge_rgb;
+/* t50: 1 (default) the merge at scale 2 by a short program where the frame buffer holds RGB dots only
+ * (gpu_merge.h merge_core_hi_plain); 0 never */
+extern int gpu_merge_plain;
+/* t50: 1 (default) quads that fold over themselves end on the Saturn's curve (gpu_vdp1_fast.h gf_fold),
+ * 0 on straight lines */
+void gpu_set_curves(int on);
+
 /* scale 1 or 2: the VDP1 frame buffers are drawn at scale x the Saturn resolution (polygons get
  * sharper; the backgrounds are upscaled nearest). filter: smooth final upscale to 960 x 544.
  * Returns 0, or -1 when a shader did not build (the reason is in the log). */

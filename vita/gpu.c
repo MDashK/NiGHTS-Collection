@@ -75,8 +75,10 @@
 #include <vitaGL.h>
 
 #include "gpu.h"
+#include "gpu_auto.h"
 #include "gpu_int.h"
 #include "gpu_merge.h"
+#include "gpu_msaa.h"
 #include "gpu_plan.h"
 #include "gpu_shaders.h"
 #include "gpu_vdp1_fast.h"
@@ -103,7 +105,19 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #define TEX_HASH 4096
 #define NLUT 4                     /* sets of the merge's word table (gpu_merge.h) */
 
-static int g_scale = 1, g_filter = 1, g_ready, g_exact;
+/* g_scale: what the frame buffer in use (drawn into, or merged) is drawn at, 1 or 2 (use_scale); g_max:
+ * config polygon_scale. t48: with polygon_scale=2 each frame buffer has a target of either scale and
+ * takes the other one at an erase (scale_auto, gpu_auto.h: gpu_erase); every program and set-up of the
+ * fast mode exists for both. g_ms (config vdp1_msaa): the targets of scale 2 are multisampled (gpu_msaa.h):
+ * 512 x 256 pixels of 2 x 2 words, a program run per pixel. What programs work out is then as at scale 1
+ * (shade_scale), only the polygons' edges are at scale 2, always cut exactly (no coverage test) */
+static int g_scale = 1, g_max = 1, g_ms, g_filter = 1, g_ready, g_exact;
+int gpu_vdp1_msaa = 1, gpu_scale_auto = 0, gpu_merge_rgb = 1, gpu_merge_plain = 1;
+static unsigned over_n;            /* t51: of them, the ones with a layer over the sprites (gm_over) */
+static unsigned plain_n;           /* pictures gm_plain serves, and the part of them in the palette words' box (the log) */
+static double plain_area;
+static int multisampled(void) { return g_ms && g_scale == 2; }
+static int shade_scale(void) { return multisampled() ? 1 : g_scale; }
 static unsigned g_present;         /* presents so far (starts at AGE: nothing is "recent") */
 
 /* config keys (gpu.h) */
@@ -158,6 +172,7 @@ static GLuint make_fbo(GLuint tex)
     GLuint f;
     glGenFramebuffers(1, &f);
     glBindFramebuffer(GL_FRAMEBUFFER, f);
+    gpu_msaa_bind(0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) rt_log("gpu: frame buffer object incomplete");
     return f;
@@ -180,6 +195,7 @@ static void bind_target(GLuint fbo, int w, int h)
         cur_fbo = fbo;
         st.scenes++;
     }
+    gpu_msaa_bind(fbo);
     glViewport(0, 0, w, h);
 }
 
@@ -261,9 +277,10 @@ static GLuint build(const char *vs, const char *fs, const char *const *attrs, in
 /* The progress screen while programs are compiled (the first start, or the first after an update:
  * ~80 s with the default settings, the screen black before test 18): before each program that is
  * not in the cache, "Preparing the graphics: N%" (programs built or loaded so far of BP_TOTAL, the
- * number a start with the default settings builds; 99% at most), drawn with the copy program (built
+ * number a start with the default settings builds, + BP_TOTAL2 with polygon_scale=2; 99% at most), drawn with the copy program (built
  * second, so from the third program on) and the launcher's 8x8 font */
-#define BP_TOTAL 36                 /* t25: + 8 VDP1 programs by class */
+#define BP_TOTAL 38                 /* t25: + 8 VDP1 programs by class */
+#define BP_TOTAL2 24                /* t48: the ones of scale 2 */
 static int bp_done;
 static GLuint bp_font;
 static GLuint p_copy_bp(void);
@@ -310,11 +327,12 @@ static void build_progress(void)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
-    int pct = bp_done * 100 / BP_TOTAL;
+    int pct = bp_done * 100 / (BP_TOTAL + (g_max > 1 ? BP_TOTAL2 : 0));
     if (pct > 99) pct = 99;
     char l1[64];
     snprintf(l1, sizeof l1, "Preparing the graphics: %d%%", pct);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    gpu_msaa_bind(0);
     cur_fbo = ~0u;
     glViewport(0, 0, 960, 544);
     glDisable(GL_BLEND);
@@ -397,6 +415,10 @@ static void draw_rect(float x0, float y0, float x1, float y1, float u0, float v0
 static GLuint p_fill, p_copy, p_vdp1, p_vdp1_dst, p_merge, p_mlo, p_mhi;
 static GLuint p_copy_bp(void) { return p_copy; }
 static GLint u_fill_color, u_copy_src;
+static GLuint p_fill_ms;                     /* p_fill for a multisampled target (a program is used on one kind) */
+static GLint u_fill_ms_color;
+/* t48: pass HI at scale 2 with the short way for RGB sprite dots (gpu_merge.h merge_core_hi_rgb), packed planes */
+static struct { GLuint p; GLint tex[5], geo, vgeo, coff, lw0, lw1, rgb; } mhr;
 static GLint u_v_atlas[2], u_v_info[2], u_v_dest, u_v_dinfo;
 static GLint u_m_pl, u_m_fb, u_m_cram, u_m_par, u_m_dec, u_m_dec2, u_m_cc, u_m_coff, u_m_geo;
 /* the two-pass merge (gpu_merge.h): pass LO's, pass HI's (textures pl lo fb lut col, then uniforms) */
@@ -408,13 +430,21 @@ static GLint u_mh_tex[5], u_mh_geo, u_mh_coff, u_mh_lw0, u_mh_lw1, u_mh_vgeo;
 static GLuint p_mlo_pk, p_mhi_pk;
 static GLint u_mlk_pl, u_mlk_lw0, u_mlk_lw1;
 static GLint u_mhk_tex[5], u_mhk_geo, u_mhk_coff, u_mhk_lw0, u_mhk_lw1, u_mhk_vgeo;
-static PkLoc pkl_lo, pkl_hi;
+/* t50: pass HI for a frame buffer of word 0 and RGB words only (gpu_merge.h merge_core_hi_plain) */
+static struct { GLuint p; GLint lo, fb, vgeo, coff; } mhp;
+/* t51: the same under one see-through layer: pass OV into its own target, then pass HI with it (gm_over) */
+static struct { GLuint p; GLint pl, lw0, lw1, ov; } mov;
+static struct { GLuint p; GLint lo, ov, fb, vgeo, coff; } mho;
+static GLuint ov_tex, ov_fbo;
+static PkLoc pkl_lo, pkl_hi, pkl_hr, pkl_ov;
 /* merge_one (t26): passes LO and HI as one program (gpu_merge.h gm_fs_source_one): its textures
  * (pl fb lut col), uniforms and decoder */
 int gpu_merge_one = 1;
 static GLuint p_mone;
 static GLint u_mok_tex[4], u_mok_geo, u_mok_vgeo, u_mok_coff, u_mok_lw0, u_mok_lw1;
 static PkLoc pkl_one;
+/* t53: the same for RGB sprites on top ([0], gm_plain) or under one layer ([1], gm_over): gm_fs_source_one_short */
+static struct { GLuint p; GLint pl, fb, vgeo, coff, lw0, lw1, ov; PkLoc pk; } mos[2];
 /* t28 (vdp2_hide, gpu_vdp2.h): before the merge in one pass, "merge hide" (gpu_merge.h) writes the dots
  * a sprite surely covers (the sprite dot's colour with its offset) and the merge target's depth buffer:
  * the merge program is not run there (the GPU drops those dots first). The planes' walk skips the same
@@ -448,7 +478,8 @@ static const char *const attrs_vdp1[] = {"a_pos", "a_ab", "a_cd", "a_tex", "a_mo
  * (texels as gpu_iface.h stores them: vdp1_affine=0), with vdp1_affine=1 FP_ENC fs_vdp1f_main_enc
  * (the same on the pre-encoded atlas) and FP_AFF fs_vdp1a_main (rectangles) */
 enum { FP_RAW, FP_ENC, FP_AFF, FP_ENC_S, FP_AFF_S = FP_ENC_S + 4, FP_N = FP_AFF_S + 4 };   /* + class - 1 */
-static struct { GLuint p; GLint atlas, info; } fp[FP_N];
+typedef struct { GLuint p; GLint atlas, info; } FastProg;
+static FastProg fps[2][FP_N];                /* [scale - 1] */
 static const char *const attrs_vdp1f[] = {"a_pos", "a_cov", "a_q", "a_k", "a_tex", "a_gr", "a_gg", "a_gb"};
 static const char *const attrs_vdp1a[] = {"a_pos", "a_uv", "a_tex", "a_gr", "a_gg", "a_gb"};
 
@@ -456,7 +487,7 @@ static const char *const attrs_vdp1a[] = {"a_pos", "a_uv", "a_tex", "a_gr", "a_g
  * buffer's size with the same polygons and blend states and these programs (vs_vdp1f's attributes,
  * every command by the general layout): the coverage test and a constant colour, then the constant
  * colour alone. The three times tell how much of the list's GPU time is its programs */
-static GLuint p_flat[2], flat_tex, flat_fbo;
+static GLuint p_flat[2], flat_texs[2], flat_fbos[2];    /* the scratch targets: [scale - 1] */
 /* during those draws (t20: three more first, every command by the general layout too): 1 / 2
  * p_flat[flat_run - 1]; 3 the general program; 4 the general program without its texel read
  * (p_nofetch: a constant texel, the texel's place still worked out); 5 the general program with
@@ -497,31 +528,40 @@ int gpu_vdp1_spec = 1;
 int gpu_vdp1_nd = 1;
 static unsigned nd_cmds, nd_area_cmds;   /* commands drawn without a discard / of a class (the log) */
 
-/* VDP1_S1 of the fast programs (gpu_shaders.h FS_VDP1F_TC): the scale, fixed before they are built */
-static const char *vdp1_s1_def(void) { return g_scale > 1 ? "#define VDP1_S1 false\n" : "#define VDP1_S1 true\n"; }
+/* VDP1_S1 of the fast programs (gpu_shaders.h FS_VDP1F_TC): the scale they are built for */
+static const char *vdp1_s1_def(void) { return shade_scale() > 1 ? "#define VDP1_S1 false\n" : "#define VDP1_S1 true\n"; }
 
 /* t29 (gpu_timing): the programs by class again with every discard taken out (the coverage test and
  * the transparent texels then draw), for the timed list's scratch draws (flat_run 7): what the
  * discards cost. Test 24: a list of 460 commands over 128,000 dots took 16.6 ms on the GPU, about five
  * times what its 90 instructions a dot take in the backgrounds' programs (on this GPU a discarding
  * draw holds up the ones after it on the same tiles until it is shaded) */
-static struct { GLuint p; GLint atlas, info; } fpn[FP_N];
+static FastProg fpns[2][FP_N];
 static int build_fast(int k);
 static void build_fast_nd(int k)
 {
     static char src[24576];
-    if (fpn[k].p || !fp[k].p) return;
+    if (fpns[g_scale - 1][k].p || !fps[g_scale - 1][k].p) return;
     int aff = k >= FP_AFF_S;
     const char *main_src = aff ? fs_vdp1a_spec[k - FP_AFF_S] : fs_vdp1f_spec[k - FP_ENC_S];
     int n = snprintf(src, sizeof src, "%s%s%s", vdp1_s1_def(), aff ? fs_vdp1a_head : fs_vdp1f_head, main_src);
     if (n < 0 || n >= (int)sizeof src) return;
     for (char *d = strstr(src, "discard;"); d; d = strstr(d, "discard;")) memcpy(d, "{}      ", 8);
-    char name[64];
-    snprintf(name, sizeof name, "vdp1 no discard (class %d%s)", aff ? k - FP_AFF_S + 1 : k - FP_ENC_S + 1, aff ? ", affine" : "");
-    fpn[k].p = aff ? build(vs_vdp1a, src, attrs_vdp1a, 6, name) : build(vs_vdp1f, src, attrs_vdp1f, 8, name);
-    if (!fpn[k].p) return;
-    fpn[k].atlas = glGetUniformLocation(fpn[k].p, "u_atlas");
-    fpn[k].info = glGetUniformLocation(fpn[k].p, "u_info");
+    char name[80];
+    snprintf(name, sizeof name, "vdp1 no discard (class %d%s)%s", aff ? k - FP_AFF_S + 1 : k - FP_ENC_S + 1, aff ? ", affine" : "",
+             g_scale > 1 ? " at scale 2" : "");
+    fpns[g_scale - 1][k].p = aff ? build(vs_vdp1a, src, attrs_vdp1a, 6, name) : build(vs_vdp1f, src, attrs_vdp1f, 8, name);
+    if (!fpns[g_scale - 1][k].p) return;
+    fpns[g_scale - 1][k].atlas = glGetUniformLocation(fpns[g_scale - 1][k].p, "u_atlas");
+    fpns[g_scale - 1][k].info = glGetUniformLocation(fpns[g_scale - 1][k].p, "u_info");
+}
+
+/* a multisampled target: the polygons are cut at the coverage functions' zero (add_cmd_fast), their test
+ * is taken out (at a pixel's middle it would be wrong for its samples) */
+static void drop_cov(char *src)
+{
+    char *d = strstr(src, FS_VDP1F_COV);
+    if (d) memset(d, ' ', sizeof FS_VDP1F_COV - 2);
 }
 
 static int build_fast(int k)
@@ -530,16 +570,19 @@ static int build_fast(int k)
     static const char *const nm[FP_N] = {"vdp1 fast", "vdp1 fast (encoded atlas)", "vdp1 affine",
         "vdp1 fast textured", "vdp1 fast textured Gouraud", "vdp1 fast polygon", "vdp1 fast polygon Gouraud",
         "vdp1 affine textured", "vdp1 affine textured Gouraud", "vdp1 affine polygon", "vdp1 affine polygon Gouraud"};
-    if (fp[k].p) return 0;
+    if (fps[g_scale - 1][k].p) return 0;
     int aff = k == FP_AFF || k >= FP_AFF_S;
     const char *main_src = k == FP_AFF ? fs_vdp1a_main : k >= FP_AFF_S ? fs_vdp1a_spec[k - FP_AFF_S]
                          : k >= FP_ENC_S ? fs_vdp1f_spec[k - FP_ENC_S] : k == FP_ENC ? fs_vdp1f_main_enc : fs_vdp1f_main;
     int n = snprintf(src, sizeof src, "%s%s%s", vdp1_s1_def(), aff ? fs_vdp1a_head : fs_vdp1f_head, main_src);
     if (n < 0 || n >= (int)sizeof src) { rt_log("gpu: program %s: source too long", nm[k]); return -1; }
-    fp[k].p = aff ? build(vs_vdp1a, src, attrs_vdp1a, 6, nm[k]) : build(vs_vdp1f, src, attrs_vdp1f, 8, nm[k]);
-    if (!fp[k].p) return -1;
-    fp[k].atlas = glGetUniformLocation(fp[k].p, "u_atlas");
-    fp[k].info = glGetUniformLocation(fp[k].p, "u_info");
+    if (multisampled()) drop_cov(src);
+    char name[80];
+    snprintf(name, sizeof name, "%s%s", nm[k], g_scale > 1 ? " at scale 2" : "");
+    fps[g_scale - 1][k].p = aff ? build(vs_vdp1a, src, attrs_vdp1a, 6, name) : build(vs_vdp1f, src, attrs_vdp1f, 8, name);
+    if (!fps[g_scale - 1][k].p) return -1;
+    fps[g_scale - 1][k].atlas = glGetUniformLocation(fps[g_scale - 1][k].p, "u_atlas");
+    fps[g_scale - 1][k].info = glGetUniformLocation(fps[g_scale - 1][k].p, "u_info");
     return 0;
 }
 
@@ -583,7 +626,7 @@ static int build_vdp1(int exact)
                 for (int k = FP_ENC_S; k < FP_N && gpu_vdp1_spec && (gpu_timing || gpu_vdp1_nd); k++)
                     if (gpu_timing || k < FP_AFF_S + 2) build_fast_nd(k);
                 for (int k = FP_ENC_S; k < FP_AFF_S + 2 && gpu_vdp1_spec && gpu_vdp1_nd; k++)
-                    if (!fpn[k].p) {
+                    if (!fpns[g_scale - 1][k].p) {
                         rt_log("gpu: the VDP1 programs without discards did not build: vdp1_nodiscard=0");
                         gpu_vdp1_nd = 0;
                     }
@@ -610,6 +653,29 @@ static int build_vdp1(int exact)
         }
     }
     return 0;
+}
+
+/* t48: the fast mode's programs for scale 2 (g_max; the ones of scale 1 are there): 1, or 0 when one did
+ * not build (the settings stay as they are for scale 1) */
+static int build_vdp1_2(void)
+{
+    int aff = gpu_vdp1_affine, spec = gpu_vdp1_spec, nd = gpu_vdp1_nd;
+    g_scale = 2;
+    int ok = build_vdp1(0) == 0 && gpu_vdp1_affine == aff && gpu_vdp1_spec == spec && gpu_vdp1_nd == nd;
+    g_scale = 1;
+    gpu_vdp1_affine = aff;
+    gpu_vdp1_spec = spec;
+    gpu_vdp1_nd = nd;
+    return ok;
+}
+
+static void free_vdp1_2(void)
+{
+    for (int k = 0; k < FP_N; k++) {
+        if (fps[1][k].p) glDeleteProgram(fps[1][k].p);
+        if (fpns[1][k].p) glDeleteProgram(fpns[1][k].p);
+        fps[1][k].p = fpns[1][k].p = 0;
+    }
 }
 
 /* the two merge programs of gpu_merge.h (merge_table=1); 0, or -1 when one did not build */
@@ -670,6 +736,20 @@ static int build_merge2(void)
             u_mok_lw0 = glGetUniformLocation(p_mone, "u_lw0");
             u_mok_lw1 = glGetUniformLocation(p_mone, "u_lw1");
             pk_locs(p_mone, &pkl_one);
+            for (int k = 0; k < 2; k++) {
+                static const char *const ns[2] = {"merge in one pass (RGB sprites on top)", "merge in one pass (RGB sprites under a layer)"};
+                if (mos[k].p) continue;
+                if (gm_fs_source_one_short(k, src, sizeof src)) mos[k].p = build(vs_mone_vary, src, attrs_simple, 2, ns[k]);
+                if (!mos[k].p) { rt_log("gpu: program %s did not build: the general merge instead", ns[k]); continue; }
+                mos[k].pl = glGetUniformLocation(mos[k].p, "u_pl");
+                mos[k].fb = glGetUniformLocation(mos[k].p, "u_fb");
+                mos[k].vgeo = glGetUniformLocation(mos[k].p, "u_vgeo");
+                mos[k].coff = glGetUniformLocation(mos[k].p, "u_coff");
+                mos[k].lw0 = glGetUniformLocation(mos[k].p, "u_lw0");
+                mos[k].lw1 = glGetUniformLocation(mos[k].p, "u_lw1");
+                mos[k].ov = glGetUniformLocation(mos[k].p, "u_ov");
+                pk_locs(mos[k].p, &mos[k].pk);
+            }
         }
     }
     /* t28: "merge hide" (vdp2_hide=1), with the merge in one pass */
@@ -702,6 +782,48 @@ static int build_merge2(void)
         u_mhk_lw0 = glGetUniformLocation(p_mhi_pk, "u_lw0");
         u_mhk_lw1 = glGetUniformLocation(p_mhi_pk, "u_lw1");
         pk_locs(p_mhi_pk, &pkl_hi);
+    }
+    if (g_max > 1 && p_mhi_pk && vary && !mhr.p) {
+        static const char nr[] = "merge hi (packed planes, a short way for RGB sprites)";
+        if (gm_fs_source(2, 1, 1, src, sizeof src)) mhr.p = build(vs_mhi_vary, src, attrs_simple, 2, nr);
+        else rt_log("gpu: program %s: source too long", nr);
+        if (mhr.p) {
+            for (int i = 0; i < 5; i++) mhr.tex[i] = glGetUniformLocation(mhr.p, tn[i]);
+            mhr.geo = glGetUniformLocation(mhr.p, "u_geo");
+            mhr.vgeo = glGetUniformLocation(mhr.p, "u_vgeo");
+            mhr.coff = glGetUniformLocation(mhr.p, "u_coff");
+            mhr.lw0 = glGetUniformLocation(mhr.p, "u_lw0");
+            mhr.lw1 = glGetUniformLocation(mhr.p, "u_lw1");
+            mhr.rgb = glGetUniformLocation(mhr.p, "u_rgb");
+            pk_locs(mhr.p, &pkl_hr);
+            static const char np[] = "merge hi (RGB sprites only)";
+            if (!mhp.p && gm_fs_source_plain(src, sizeof src)) mhp.p = build(vs_mhi_plain, src, attrs_simple, 2, np);
+            if (mhp.p) {
+                mhp.lo = glGetUniformLocation(mhp.p, "u_lo");
+                mhp.fb = glGetUniformLocation(mhp.p, "u_fb");
+                mhp.vgeo = glGetUniformLocation(mhp.p, "u_vgeo");
+                mhp.coff = glGetUniformLocation(mhp.p, "u_coff");
+            }
+            if (mhp.p && gm_fs_source_over(0, src, sizeof src)) mov.p = build(vs_mlo_vary, src, attrs_simple, 2, "merge over (the layer over the sprites)");
+            if (mov.p && gm_fs_source_over(1, src, sizeof src)) mho.p = build(vs_mhi_plain, src, attrs_simple, 2, "merge hi (RGB sprites under a layer)");
+            if (mho.p) {
+                mov.pl = glGetUniformLocation(mov.p, "u_pl");
+                mov.lw0 = glGetUniformLocation(mov.p, "u_lw0");
+                mov.lw1 = glGetUniformLocation(mov.p, "u_lw1");
+                mov.ov = glGetUniformLocation(mov.p, "u_ov");
+                pk_locs(mov.p, &pkl_ov);
+                mho.lo = glGetUniformLocation(mho.p, "u_lo");
+                mho.ov = glGetUniformLocation(mho.p, "u_ovt");
+                mho.fb = glGetUniformLocation(mho.p, "u_fb");
+                mho.vgeo = glGetUniformLocation(mho.p, "u_vgeo");
+                mho.coff = glGetUniformLocation(mho.p, "u_coff");
+            }
+            if (mhr.rgb == -1) {
+                rt_log("gpu: program %s: no u_rgb", nr);
+                glDeleteProgram(mhr.p);
+                mhr.p = 0;
+            }
+        }
     }
     return 0;
 }
@@ -743,9 +865,38 @@ static int build_programs(void)
 }
 
 /* ---- VDP1 targets, atlases ---------------------------------------------------------------------- */
-static GLuint fb_tex[2], fb_fbo[2], dst_tex, dst_fbo;
-static int tw_, th_;               /* target size: 512 * scale x 256 * scale */
+static GLuint fb_tex[2][2], fb_fbo[2][2];      /* [scale - 1][buffer]: the ones of the scales in use */
+static uint32_t *fb_mem[2];                    /* the memory of scale 2's */
+static int buf_scale[2] = {1, 1};              /* the scale each frame buffer is drawn at now */
+static GLuint dst_tex, dst_fbo;
+static int tw_, th_;               /* target size in words: 512 * scale x 256 * scale */
 static int cur_buf;
+
+static void use_scale(int s)
+{
+    g_scale = s;
+    tw_ = FBW * s;
+    th_ = FBH * s;
+}
+
+/* a target of the frame buffers' kind at the scale in use: its viewport in pixels */
+static void bind_words(GLuint fbo)
+{
+    int ms = multisampled();
+    bind_target(fbo, ms ? FBW : tw_, ms ? FBH : th_);
+}
+
+/* a rectangle of a frame buffer (bound) set to a word, in dots of the Saturn */
+static float enc_chan(int c);
+static float enc_msb(int m);
+static void fill_words(int x1, int y1, int x2, int y2, uint16_t word)
+{
+    int ms = multisampled();
+    glUseProgram(ms ? p_fill_ms : p_fill);
+    glUniform4f(ms ? u_fill_ms_color : u_fill_color, enc_chan(word & 31), enc_chan((word >> 5) & 31), enc_chan((word >> 10) & 31),
+                enc_msb(word >> 15));
+    draw_rect(x1 / 256.0f - 1.0f, y1 / 128.0f - 1.0f, x2 / 256.0f - 1.0f, y2 / 128.0f - 1.0f, 0, 0, 0, 0);
+}
 
 static GLuint atlas_tex[NATLAS];
 static uint32_t *atlas_mem[NATLAS];
@@ -914,12 +1065,12 @@ static void flush_fast(void)
     uint64_t t0 = sceKernelGetProcessTimeWide();
     gpu_list_stats.verts += (unsigned)fnv;
     int k = faff ? (fcls ? FP_AFF_S + fcls - 1 : FP_AFF) : !gpu_vdp1_affine ? FP_RAW : fcls ? FP_ENC_S + fcls - 1 : FP_ENC;
-    GLuint prog = fp[k].p;
-    GLint ua = fp[k].atlas, ui = fp[k].info;
-    if (fnd && fpn[k].p) {                              /* t31: no discard (add_cmd_fast chose it) */
-        prog = fpn[k].p;
-        ua = fpn[k].atlas;
-        ui = fpn[k].info;
+    GLuint prog = fps[g_scale - 1][k].p;
+    GLint ua = fps[g_scale - 1][k].atlas, ui = fps[g_scale - 1][k].info;
+    if (fnd && fpns[g_scale - 1][k].p) {                              /* t31: no discard (add_cmd_fast chose it) */
+        prog = fpns[g_scale - 1][k].p;
+        ua = fpns[g_scale - 1][k].atlas;
+        ui = fpns[g_scale - 1][k].info;
     }
     if (flat_run == 1 || flat_run == 2) {
         prog = p_flat[flat_run - 1];
@@ -928,17 +1079,17 @@ static void flush_fast(void)
         prog = p_nofetch;
         ua = nf_atlas;
         ui = nf_info;
-    } else if (flat_run == 7 && fpn[k].p) {             /* t29: the class programs without their discards */
-        prog = fpn[k].p;
-        ua = fpn[k].atlas;
-        ui = fpn[k].info;
+    } else if (flat_run == 7 && fpns[g_scale - 1][k].p) {             /* t29: the class programs without their discards */
+        prog = fpns[g_scale - 1][k].p;
+        ua = fpns[g_scale - 1][k].atlas;
+        ui = fpns[g_scale - 1][k].info;
     }
     glUseProgram(prog);
     if (ua != -1 || ui != -1) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, atlas_tex[atlas_cur >= 0 ? atlas_cur : 0]);
         if (ua != -1) glUniform1i(ua, 0);
-        if (ui != -1) glUniform4f(ui, 1.0f / ATLAS_W, 1.0f / ATLAS_H, (float)g_scale, 0.0f);
+        if (ui != -1) glUniform4f(ui, 1.0f / ATLAS_W, 1.0f / ATLAS_H, (float)shade_scale(), 0.0f);
     }
     /* one stream: the attributes of the program's locations from the interleaved vertices,
      * pos cov q k tex gr gg gb (general) or pos q tex gr gg gb (affine: q holds a_uv) */
@@ -1012,11 +1163,11 @@ static void copy_dst(const GpuBox *r)
     bind_target(dst_fbo, tw_, th_);
     glUseProgram(p_copy);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, fb_tex[cur_buf]);
+    glBindTexture(GL_TEXTURE_2D, fb_tex[g_scale - 1][cur_buf]);
     glUniform1i(u_copy_src, 0);
     draw_rect(r->x0 / 256.0f - 1.0f, r->y0 / 128.0f - 1.0f, r->x1 / 256.0f - 1.0f, r->y1 / 128.0f - 1.0f,
               r->x0 / (float)FBW, r->y0 / (float)FBH, r->x1 / (float)FBW, r->y1 / (float)FBH);
-    bind_target(fb_fbo[cur_buf], tw_, th_);
+    bind_words(fb_fbo[g_scale - 1][cur_buf]);
     st.copies++;
 }
 
@@ -1149,15 +1300,16 @@ static void fast_poly(const GfShape *s, const GfVert *v, int n, int ax, int ay)
  * batch's. opq: its texture has no transparent texel (t31: drawn without discards, gpu_vdp1_nd) */
 static void add_cmd_fast(const Vdp1Cmd *c, const GpuPlanCmd *pl, int ax, int ay, int aff, int opq)
 {
-    GfShape sh[2];
+    GfShape sh[GF_MAXSH];
     GpuBox bx[4];
     GfVert v[GF_MAXV];
-    int ns = gf_shapes(c, g_scale, 0, 0, sh), nbx = gf_boxes(c, &pl->box, bx);
+    int gs = shade_scale(), ms = multisampled(), drawn = !flat_run || flat_run == 8;   /* drawn: as in play */
+    int ns = gf_shapes(c, gs, 0, 0, sh), nbx = gf_boxes(c, &pl->box, bx);
     if (ns <= 0 || nbx <= 0) return;                   /* nothing of it: the batch stays as it is (t43) */
     /* the class (vdp1_spec): flags = Gouraud + 2 mesh + 4 mode (gf_shapes; half-transparency, mode
      * 3, is the blend state's); not in the timed runs that use the general program */
     int cls = 0;
-    if (ns > 0 && gpu_vdp1_spec && gpu_vdp1_affine && (!flat_run || flat_run == 7)) {
+    if (ns > 0 && gpu_vdp1_spec && gpu_vdp1_affine && (drawn || flat_run == 7)) {
         int fl = (int)sh[0].flags, mode = fl >> 2;
         if (!(fl & 2) && (mode == 0 || mode == 3)) cls = 1 + (sh[0].colr < 0.0f ? 0 : 2) + (fl & 1);
     }
@@ -1165,16 +1317,16 @@ static void add_cmd_fast(const Vdp1Cmd *c, const GpuPlanCmd *pl, int ax, int ay,
     /* t31: no discard for a class's command that is not blended, with no texture or an opaque one;
      * the affine program of a colour word has none anyway (its texel read is never taken) */
     int tex = cls == 1 || cls == 2;
-    int nd = gpu_vdp1_nd && cls && !flat_run && pl->blend == GPU_BLEND_NONE && (!tex || opq) && !(aff && !tex) && !sh[0].line;
+    int nd = gpu_vdp1_nd && cls && drawn && pl->blend == GPU_BLEND_NONE && (!tex || opq) && !(aff && !tex) && (ms || !sh[0].line);
     if (!flat_run && cls) {
         nd_area_cmds++;
         nd_cmds += nd || (aff && !tex && pl->blend == GPU_BLEND_NONE);
     }
     /* t43: with the commands before it when one program can draw both (gf_join); a new draw otherwise */
     {
-        long area = (long)(pl->box.x1 - pl->box.x0) * (pl->box.y1 - pl->box.y0) * g_scale * g_scale;
+        long area = (long)(pl->box.x1 - pl->box.x0) * (pl->box.y1 - pl->box.y0) * gs * gs;
         GfBatch bt = {fblend, faff, fcls, fnd, farea};
-        if (!fni || !gpu_vdp1_join || flat_run || !gf_join(&bt, pl->blend, aff, cls, nd, area)) {
+        if (!fni || !gpu_vdp1_join || !drawn || !gf_join(&bt, pl->blend, aff, cls, nd, area)) {
             if (fni && (pl->blend != fblend || aff != faff || cls != fcls || nd != fnd)) flush_fast();
             if (!fni) farea = 0;
             bt = (GfBatch){pl->blend, aff, cls, nd, farea + area};
@@ -1187,7 +1339,7 @@ static void add_cmd_fast(const Vdp1Cmd *c, const GpuPlanCmd *pl, int ax, int ay,
     }
     for (int b = 0; b < nbx; b++)
         for (int s = 0; s < ns; s++) {
-            int n = nd && !aff ? gf_poly_m(&sh[s], &bx[b], v, GF_ND_MARGIN) : gf_poly(&sh[s], &bx[b], v);
+            int n = (nd || ms) && !aff ? gf_poly_m(&sh[s], &bx[b], v, GF_ND_MARGIN) : gf_poly(&sh[s], &bx[b], v);
             if (n >= 3) fast_poly(&sh[s], v, n, ax, ay);
         }
 }
@@ -1224,8 +1376,12 @@ typedef struct {
 static TabSet tsets[NSETS];
 static int tset_cur;
 
-static GLuint merge_tex, merge_fbo, read_tex, read_fbo;
-static int merge_w, merge_h, read_w, read_h;
+static GLuint merge_texs[2], merge_fbos[2], read_tex, read_fbo;   /* the merge's: [scale - 1] */
+static int merge_ws[2], merge_hs[2], read_w, read_h;
+#define merge_tex merge_texs[g_scale - 1]
+#define merge_fbo merge_fbos[g_scale - 1]
+#define merge_w merge_ws[g_scale - 1]
+#define merge_h merge_hs[g_scale - 1]
 
 /* the two-pass merge (gpu_merge.h): the LO target, the word tables (NLUT sets, each rewritten only
  * AGE presents after a present last used it: the GPU may still read it before), the frame-buffer
@@ -1237,6 +1393,7 @@ static unsigned lut_used[NLUT];
 static GmLutKey lut_key[NLUT];
 static int lut_ok[NLUT], lut_cur = -1;
 static GpuFbZero fbz[2];
+static GpuFbZero fbpal[2];         /* t50: where words that are neither 0 nor RGB (their MSB clear) may be */
 static struct { unsigned skipped, direct, one, lut_builds, lut_waits; uint64_t lut_us; } mst;   /* per STAT_EVERY presents */
 
 /* what the screen shows (show_screen, gpu_show_again): the merge target, the LO target (the
@@ -1255,6 +1412,13 @@ static struct {
     int on, nospr, lut, src;                   /* two-pass merge: picture shown, no-sprite variant, table set, screen source */
     float geo_s[4], geo_1[4], mcoff[4], lw0[4], lw1[4];   /* its uniforms (geo: pass HI at os = scale and os = 1) */
     int packed;                                /* its planes packed (gpu_int_planes_packed): pk decodes them */
+    int scale;                                 /* of its frame buffer */
+    float rgb;                                 /* gm_rgb_top */
+    int plain;                                 /* gm_plain, and little of the picture in pal */
+    int over;                                  /* plain by gm_over: pass OV is drawn with pass LO */
+    int shrt;                                  /* t53, scale 1: 1 + the program of mos that serves it, or 0 */
+    float ov;                                  /* the RGB sprite dots' priority */
+    int pal[4];                                /* fbpal's box within the picture, x1 y1 x2 y2 (x1 = x2: none) */
     int one;                                   /* merged in one pass (merge_one): the LO target does not hold it */
     GpuPacked pk;
 } last;
@@ -1392,32 +1556,107 @@ static void mlo_pass(void)
 
 /* pass HI of the last present at os (g_scale or 1), into the bound target: the rectangle x0 .. x1,
  * y0 .. y1 in NDC with picture row 0 at y0 */
+static double ov_ms;               /* pass OV of the timed picture */
+/* t51: pass OV of the last present (last.over) into its target, after pass LO */
+static void mov_pass(void)
+{
+    if (!ov_tex) {
+        ov_tex = make_tex(GM_LO_W, GM_LO_H, 0, NULL);
+        ov_fbo = make_fbo(ov_tex);
+        cur_fbo = ov_fbo;
+    }
+    bind_target(ov_fbo, GM_LO_W, GM_LO_H);
+    glUseProgram(mov.p);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, last.planes);
+    glUniform1i(mov.pl, 0);
+    if (mov.lw0 != -1) glUniform4fv(mov.lw0, 1, last.lw0);
+    if (mov.lw1 != -1) glUniform4fv(mov.lw1, 1, last.lw1);
+    glUniform4f(mov.ov, last.ov, 0.0f, 0.0f, 0.0f);
+    pk_bind(&pkl_ov, 1);
+    draw_rect(-1.0f, -1.0f, (float)last.w / 352.0f - 1.0f, (float)last.h / 128.0f - 1.0f, 0.0f, 0.0f, (float)last.w, (float)last.h);
+}
+static int ms_watch;               /* pictures to go of the first ones drawn multisampled */
+static int hi_way;                 /* the timed picture's comparison: 1 with the short way for RGB sprites, -1 without (0: as set) */
 static void mhi_pass(int os, float x0, float y0, float x1, float y1)
 {
     int pk = last.packed;
-    glUseProgram(pk ? p_mhi_pk : p_mhi);
-    GLuint texs[5] = {last.planes, lo_tex, fb_tex[last.buf], lut_tex[last.lut], tsets[last.tset].col};
+    float u0 = 0.0f, v0 = 0.0f, u1 = (float)(last.w * os), v1 = (float)(last.h * os);
+    if (mhp.p && last.plain && (hi_way ? hi_way == 2 : gpu_merge_plain && g_scale == 2)) {
+        /* t50: every dot by the program for RGB sprites alone, then the box that holds others */
+        int ov = last.over;
+        glUseProgram(ov ? mho.p : mhp.p);
+        if (ov) {
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D, ov_tex);
+            glUniform1i(mho.ov, 2);
+        }
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, fb_tex[g_scale - 1][last.buf]);
+        glUniform1i(ov ? mho.fb : mhp.fb, 1);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, lo_tex);
+        glUniform1i(ov ? mho.lo : mhp.lo, 0);
+        glUniform4fv(ov ? mho.vgeo : mhp.vgeo, 1, os == g_scale ? last.geo_s : last.geo_1);
+        glUniform4fv(ov ? mho.coff : mhp.coff, 1, last.mcoff);
+        draw_rect(x0, y0, x1, y1, u0, v0, u1, v1);
+        if (last.pal[0] >= last.pal[2]) return;
+        float a = (float)last.pal[0] / last.w, b = (float)last.pal[1] / last.h, c = (float)last.pal[2] / last.w, d = (float)last.pal[3] / last.h;
+        float w = x1 - x0, h = y1 - y0, uw = u1, vh = v1;
+        x1 = x0 + w * c; x0 += w * a;
+        y1 = y0 + h * d; y0 += h * b;
+        u0 = uw * a; u1 = uw * c;
+        v0 = vh * b; v1 = vh * d;
+    }
+    int rgb = pk && mhr.p && g_scale == 2 && last.rgb > 0.0f && (hi_way ? hi_way > 0 : gpu_merge_rgb);       /* t48 */
+    glUseProgram(rgb ? mhr.p : pk ? p_mhi_pk : p_mhi);
+    GLuint texs[5] = {last.planes, lo_tex, fb_tex[g_scale - 1][last.buf], lut_tex[last.lut], tsets[last.tset].col};
     for (int i = 0; i < 5; i++) {
         glActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(GL_TEXTURE_2D, texs[i]);
-        glUniform1i(pk ? u_mhk_tex[i] : u_mh_tex[i], i);
+        glUniform1i(rgb ? mhr.tex[i] : pk ? u_mhk_tex[i] : u_mh_tex[i], i);
     }
     glActiveTexture(GL_TEXTURE0);
-    GLint lg = pk ? u_mhk_geo : u_mh_geo, lvg = pk ? u_mhk_vgeo : u_mh_vgeo;
+    GLint lg = rgb ? mhr.geo : pk ? u_mhk_geo : u_mh_geo, lvg = rgb ? mhr.vgeo : pk ? u_mhk_vgeo : u_mh_vgeo;
     glUniform4fv(lg, 1, os == g_scale ? last.geo_s : last.geo_1);
     if (lvg != -1) glUniform4fv(lvg, 1, os == g_scale ? last.geo_s : last.geo_1);
-    glUniform4fv(pk ? u_mhk_coff : u_mh_coff, 1, last.mcoff);
-    glUniform4fv(pk ? u_mhk_lw0 : u_mh_lw0, 1, last.lw0);
-    glUniform4fv(pk ? u_mhk_lw1 : u_mh_lw1, 1, last.lw1);
-    if (pk) pk_bind(&pkl_hi, 5);
-    draw_rect(x0, y0, x1, y1, 0.0f, 0.0f, (float)(last.w * os), (float)(last.h * os));
+    glUniform4fv(rgb ? mhr.coff : pk ? u_mhk_coff : u_mh_coff, 1, last.mcoff);
+    glUniform4fv(rgb ? mhr.lw0 : pk ? u_mhk_lw0 : u_mh_lw0, 1, last.lw0);
+    glUniform4fv(rgb ? mhr.lw1 : pk ? u_mhk_lw1 : u_mh_lw1, 1, last.lw1);
+    if (rgb) glUniform4f(mhr.rgb, last.rgb, 0.0f, 0.0f, 0.0f);
+    if (pk) pk_bind(rgb ? &pkl_hr : &pkl_hi, 5);
+    draw_rect(x0, y0, x1, y1, u0, v0, u1, v1);
 }
 
 /* both passes in one (merge_one) into the bound target at os = 1 (scale 1): the picture's w x h */
-static void mone_pass(void)
+static void mone_pass(int shrt)
 {
+    float x0 = -1.0f, y0 = -1.0f, x1 = 1.0f, y1 = 1.0f, u0 = 0.0f, v0 = 0.0f, u1 = (float)last.w, v1 = (float)last.h;
+    if (shrt) {
+        /* t53: every dot by the short program, then the box that holds palette words by the general one */
+        int k = shrt - 1;
+        glUseProgram(mos[k].p);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, fb_tex[g_scale - 1][last.buf]);
+        glUniform1i(mos[k].fb, 1);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, last.planes);
+        glUniform1i(mos[k].pl, 0);
+        glUniform4fv(mos[k].vgeo, 1, last.geo_1);
+        glUniform4fv(mos[k].coff, 1, last.mcoff);
+        if (mos[k].lw0 != -1) glUniform4fv(mos[k].lw0, 1, last.lw0);
+        if (mos[k].lw1 != -1) glUniform4fv(mos[k].lw1, 1, last.lw1);
+        if (mos[k].ov != -1) glUniform4f(mos[k].ov, last.ov, 0.0f, 0.0f, 0.0f);
+        pk_bind(&mos[k].pk, 4);
+        draw_rect(x0, y0, x1, y1, u0, v0, u1, v1);
+        if (last.pal[0] >= last.pal[2]) return;
+        u0 = (float)last.pal[0]; v0 = (float)last.pal[1];
+        u1 = (float)last.pal[2]; v1 = (float)last.pal[3];
+        x0 = 2.0f * u0 / (float)last.w - 1.0f; x1 = 2.0f * u1 / (float)last.w - 1.0f;
+        y0 = 2.0f * v0 / (float)last.h - 1.0f; y1 = 2.0f * v1 / (float)last.h - 1.0f;
+    }
     glUseProgram(p_mone);
-    GLuint texs[4] = {last.planes, fb_tex[last.buf], lut_tex[last.lut], tsets[last.tset].col};
+    GLuint texs[4] = {last.planes, fb_tex[g_scale - 1][last.buf], lut_tex[last.lut], tsets[last.tset].col};
     for (int i = 0; i < 4; i++) {
         glActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(GL_TEXTURE_2D, texs[i]);
@@ -1430,7 +1669,7 @@ static void mone_pass(void)
     glUniform4fv(u_mok_lw0, 1, last.lw0);
     glUniform4fv(u_mok_lw1, 1, last.lw1);
     pk_bind(&pkl_one, 4);
-    draw_rect(-1.0f, -1.0f, 1.0f, 1.0f, 0.0f, 0.0f, (float)last.w, (float)last.h);
+    draw_rect(x0, y0, x1, y1, u0, v0, u1, v1);
 }
 
 /* t28: the merge target's depth buffer (made again when the target is): 1 when it has one */
@@ -1464,7 +1703,7 @@ static int mhide_pass(int ow, int oh)
     glClearDepthf(1.0f);
     glClear(GL_DEPTH_BUFFER_BIT);
     glUseProgram(p_mhide);
-    GLuint texs[3] = {fb_tex[last.buf], lut_tex[last.lut], tsets[last.tset].col};
+    GLuint texs[3] = {fb_tex[g_scale - 1][last.buf], lut_tex[last.lut], tsets[last.tset].col};
     GLint locs[3] = {u_mhd_fb, u_mhd_lut, u_mhd_col};
     for (int i = 0; i < 3; i++) {
         glActiveTexture(GL_TEXTURE0 + i);
@@ -1538,7 +1777,7 @@ static void merge_pass(int os)
 {
     glUseProgram(p_merge);
     TabSet *ts = &tsets[last.tset];
-    GLuint texs[4] = {last.planes, fb_tex[last.buf], ts->cram, ts->par};
+    GLuint texs[4] = {last.planes, fb_tex[g_scale - 1][last.buf], ts->cram, ts->par};
     GLint locs[4] = {u_m_pl, u_m_fb, u_m_cram, u_m_par};
     for (int i = 0; i < 4; i++) {
         glActiveTexture(GL_TEXTURE0 + i);
@@ -1597,8 +1836,15 @@ static volatile uint32_t lat_hist[10];
 void gpu_next_vblank(int vb) { next_vb = vb; }
 int gpu_latency(void) { return __atomic_load_n(&disp_lat, __ATOMIC_ACQUIRE); }
 
-static void disp_rhythm(uint32_t nth)
+/* t48 (scale_auto): the pictures shown, and those of them the GPU made too late: swap_sub, when the CPU
+ * had queued all of a picture (before its swap); the GPU was busy with the one before still, and it
+ * stayed longer than its interval. Taken by scale_step */
+static volatile uint32_t swap_sub[NSWAPVB], late_pics, shown_pics;
+
+/* the vblanks the picture before stayed on the screen (0: none) beyond the interval */
+static int disp_rhythm(uint32_t nth)
 {
+    int over = 0;
     int v = sceDisplayGetVcount(), n = __atomic_load_n(&disp_n, __ATOMIC_ACQUIRE);
     if (disp_flip_on && n > 1 && __atomic_load_n(&disp_own, __ATOMIC_ACQUIRE)) {
         int k = disp_flip + n - 1 - v;          /* vblanks to let pass: the flip is at the one after */
@@ -1608,6 +1854,7 @@ static void disp_rhythm(uint32_t nth)
     }
     if (disp_flip_on) {
         int d = v + 1 - disp_flip;
+        over = d - (n > 1 ? n : 1);
         __atomic_add_fetch(&disp_hist[d < 0 ? 0 : d > 5 ? 5 : d], 1, __ATOMIC_RELAXED);
     }
     disp_flip = v + 1;
@@ -1615,6 +1862,7 @@ static void disp_rhythm(uint32_t nth)
     int vb = __atomic_load_n(&swap_vb[nth % NSWAPVB], __ATOMIC_ACQUIRE), lat = vb ? disp_flip - vb : 0;
     __atomic_store_n(&disp_lat, lat, __ATOMIC_RELEASE);
     if (vb) __atomic_add_fetch(&lat_hist[lat < 0 ? 0 : lat > 9 ? 9 : lat], 1, __ATOMIC_RELAXED);
+    return over < 0 ? 0 : over;
 }
 
 /* the counter must be up to date when a wait for the vblank returns: checked once (it would add a
@@ -1642,12 +1890,52 @@ static void disp_cb(void *framebuf)
 {
     (void)framebuf;
     uint32_t t = (uint32_t)sceKernelGetProcessTimeWide(), prev = __atomic_load_n(&disp_t, __ATOMIC_RELAXED);
-    if (__atomic_load_n(&disp_done, __ATOMIC_RELAXED)) {
+    uint32_t nth = __atomic_load_n(&disp_done, __ATOMIC_RELAXED);
+    if (nth) {
         __atomic_add_fetch(&disp_iv, t - prev, __ATOMIC_RELAXED);
         __atomic_add_fetch(&disp_iv_n, 1, __ATOMIC_RELAXED);
     }
+    int busy = nth && (int32_t)(prev - __atomic_load_n(&swap_sub[nth % NSWAPVB], __ATOMIC_ACQUIRE)) > 0;
     __atomic_store_n(&disp_t, t, __ATOMIC_RELEASE);
-    disp_rhythm(__atomic_fetch_add(&disp_done, 1, __ATOMIC_ACQ_REL));
+    __atomic_add_fetch(&disp_done, 1, __ATOMIC_ACQ_REL);
+    if (disp_rhythm(nth) && busy) __atomic_add_fetch(&late_pics, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&shown_pics, 1, __ATOMIC_RELEASE);
+}
+
+/* t48: the scale the frame buffers take at their next erase (gpu_auto.h). scale_hidden: the picture being
+ * presented hides a change (t50: merge2's caller sets it) */
+static GpuAuto scale_auto;
+static int want_scale = 1, scale_hidden, scale_play;
+static double list_dots;           /* the dots of the VDP1 lists' boxes, a running mean (the log) */
+static unsigned scale_pics[2], scale_changes, scale_late;                /* per log: pictures presented at each scale */
+static void scale_step(void)
+{
+    __atomic_exchange_n(&shown_pics, 0, __ATOMIC_ACQUIRE);
+    unsigned late = __atomic_exchange_n(&late_pics, 0, __ATOMIC_RELAXED);
+    scale_late += late;
+    if (g_max < 2 || gpu_vdp1_exact || g_exact) return;
+    if (!gpu_scale_auto) { want_scale = g_max; return; }
+    want_scale = gpu_auto_step(&scale_auto, late, scale_hidden, scale_play || __atomic_load_n(&disp_n, __ATOMIC_RELAXED) > 1);
+}
+
+/* t50: whether picture mp hides a change of scale: black, faded to nearly black or white, or of another
+ * size than the one before it */
+static void scale_look(const MergeParams *mp, int on)
+{
+    static int pw, ph, pws;
+    int lo = -256, hi = 256;
+    if (mp->sp_coff == 1 || mp->sp_coff == 2)
+        for (int i = 0; i < 3; i++) {
+            int c = mp->coff[mp->sp_coff - 1][i];
+            if (c > lo) lo = c;
+            if (c < hi) hi = c;
+        }
+    else lo = hi = 0;
+    scale_hidden = !on || lo <= -232 || hi >= 232 || mp->w != pw || mp->h != ph || mp->ws != pws;
+    scale_play = mp->ws > 0;
+    pw = mp->w;
+    ph = mp->h;
+    pws = mp->ws;
 }
 
 static void swap_buffers(void)
@@ -1656,6 +1944,7 @@ static void swap_buffers(void)
     uint64_t s0 = sceKernelGetProcessTimeWide();
     __atomic_store_n(&swap_vb[swaps % NSWAPVB], next_vb, __ATOMIC_RELEASE);
     next_vb = 0;
+    __atomic_store_n(&swap_sub[swaps % NSWAPVB], (uint32_t)s0, __ATOMIC_RELEASE);
     vglSwapBuffers(GL_FALSE);
     uint64_t s1 = sceKernelGetProcessTimeWide();
     swaps++;
@@ -1673,6 +1962,7 @@ static void swap_buffers(void)
     } else {
         sw.rest += s1 - s0;
     }
+    scale_step();
 }
 
 /* the picture on the screen, 4:3 in the middle of 960 x 544 as vita_main.c did with vita2d,
@@ -1684,6 +1974,7 @@ static void swap_buffers(void)
  * of the whole screen first (gpu_screen_bars=0, and a black picture) */
 static void show_screen(void)
 {
+    use_scale(last.scale);
     bind_target(0, 960, 544);
     /* a widescreen picture (vdp1.c vdp1_ws: 470 or 426 dots, 16:9) fills the screen */
     float sw_ = last.ws ? 960.0f : 544.0f * 4.0f / 3.0f, x0 = (960.0f - sw_) / 2.0f;
@@ -1789,6 +2080,17 @@ void gpu_log_timing(void)
                nd_area_cmds ? 100.0 * nd_cmds / nd_area_cmds : 0.0);
     memset(cls_cmds, 0, sizeof cls_cmds);
     nd_cmds = nd_area_cmds = 0;
+    if (g_max > 1) {
+        rt_log("gpu: polygon scale (t50, scale_auto=%d, %s): %u pictures at scale 2, %u at 1, %u changes; %u late because of the GPU; "
+               "now %d (given up in a scene %u times so far; lists of %.0f dots)", gpu_scale_auto, g_ms ? "multisampled" : "not multisampled",
+               scale_pics[1], scale_pics[0], scale_changes, scale_late, want_scale, scale_auto.drops, list_dots);
+    }
+    if (plain_n)
+        rt_log("gpu: merge (t53, merge_plain=%d): %u pictures with RGB sprites only, but for a box of %.1f%% of them; %u of them with a layer over the sprites", gpu_merge_plain, plain_n,
+               100.0 * plain_area / plain_n, over_n);
+    plain_n = over_n = 0;
+    plain_area = 0.0;
+    scale_pics[0] = scale_pics[1] = scale_changes = scale_late = 0;
 }
 
 /* measurement (once, gpu_time_scenes): a scene of each target size the renderer uses, on a
@@ -1798,6 +2100,18 @@ void gpu_time_scenes(void)
 {
     if (!g_ready) return;
     flush();
+    use_scale(g_max);
+    if (g_ms) {
+        /* a multisampled frame buffer, one of the two (left filled with word 0, as it is at the start) */
+        bind_words(fb_fbo[1][0]);
+        uint64_t t0 = gpu_done_now();
+        fill_words(0, 0, 1, 1, 0);
+        uint64_t t1 = gpu_done_now();
+        fill_words(0, 0, FBW, FBH, 0);
+        uint64_t t2 = gpu_done_now();
+        rt_log("gpu: a scene on a multisampled frame buffer (512 x 256 pixels, 1024 x 512 words): one pixel %.2f ms, all filled %.2f ms",
+               (t1 - t0) / 1e3, (t2 - t1) / 1e3);
+    }
     static const char *const what[5] = {"VDP1 frame buffer", "VDP2 layers (LAY)", "VDP2 planes (PL)", "merge", "screen size"};
     int sz[5][2] = {{tw_, th_}, {704, 1280}, {704, 512}, {352 * g_scale, 240 * g_scale}, {960, 544}};
     for (int i = 0; i < 5; i++) {
@@ -1887,6 +2201,10 @@ void gpu_present(int display_buf, const MergeParams *mp)
 
     last.valid = 1;
     last.buf = display_buf & 1;
+    last.scale = buf_scale[last.buf];
+    use_scale(last.scale);
+    scale_pics[last.scale - 1]++;
+    if (ms_watch && last.scale == 2 && !--ms_watch) gpu_msaa_watch(0);     /* they are drawn: gpu_msaa.h */
     last.fbw = fb_writes[last.buf];
     last.w = w;
     last.h = h;
@@ -1895,6 +2213,7 @@ void gpu_present(int display_buf, const MergeParams *mp)
     last.packed = packed;
     if (packed) last.pk = ext_pk;
     last.tset = tset_cur;
+    scale_look(mp, on);
     if (gpu_merge_table) merge2(mp, on);
     else merge1(mp, on);
 
@@ -1927,13 +2246,13 @@ void gpu_present(int display_buf, const MergeParams *mp)
 int gpu_int_merge_hide(int buf, const MergeParams *mp, GLuint *fb, GLuint *lut, float hs[4])
 {
     if (!g_ready || !gpu_merge_table || !p_mhi || !mp->display_on) return 0;
-    int l = merge_lut(mp);
+    int l = merge_lut(mp), sc = buf_scale[buf & 1];
     lut_used[l] = g_present;
-    *fb = fb_tex[buf & 1];
+    *fb = fb_tex[sc - 1][buf & 1];
     *lut = lut_tex[l];
     float geo[4], c4[4], l0[4], l1[4];
-    gm_uniforms(mp, g_scale, g_scale, geo, c4, l0, l1);
-    hs[0] = (float)g_scale;
+    gm_uniforms(mp, sc, sc, geo, c4, l0, l1);
+    hs[0] = (float)sc;
     hs[1] = geo[2];
     hs[2] = geo[3];
     hs[3] = 0.0f;
@@ -1956,7 +2275,30 @@ static void merge2(const MergeParams *mp, int on)
     float c4[4], l0[4], l1[4];
     gm_uniforms(mp, g_scale, g_scale, last.geo_s, last.mcoff, last.lw0, last.lw1);
     gm_uniforms(mp, 1, g_scale, last.geo_1, c4, l0, l1);
+    last.rgb = gm_rgb_top(mp);
+    last.plain = last.packed && gm_plain(mp, last.pk.spr_pmax);
+    int ov1 = !last.plain && last.packed && g_scale == 1 && gm_over(mp, last.pk.spr_pmax, last.pk.spr_p2);
+    last.plain |= ov1;
+    last.over = !last.plain && last.packed && g_scale == 2 && gpu_merge_plain && mho.p && gm_over(mp, last.pk.spr_pmax, last.pk.spr_p2);
+    last.ov = (float)(mp->rgb_sprite_prio & 7);
+    last.plain |= last.over;
+    {
+        const GpuFbZero *z = &fbpal[last.buf];
+        int *p = last.pal;
+        p[0] = z->x1 > 0 ? z->x1 : 0;
+        p[1] = z->y1 > 0 ? z->y1 : 0;
+        p[2] = z->x2 < last.w ? z->x2 : last.w;
+        p[3] = z->y2 < last.h ? z->y2 : last.h;
+        if (!z->dirty || p[0] >= p[2] || p[1] >= p[3]) p[0] = p[2] = p[1] = p[3] = 0;
+        long area = (long)(p[2] - p[0]) * (p[3] - p[1]), all = (long)last.w * last.h;
+        if (area * 10 > all * 8) last.plain = 0;
+        if (last.plain) plain_n++, plain_area += (double)area / all;
+    }
     last.nospr = gpu_merge_skip && gpu_fbz_empty(&fbz[last.buf], last.w, last.h);
+    if (last.over && (!last.plain || last.nospr)) last.over = last.plain = 0;     /* pass OV is not drawn */
+    last.shrt = last.plain && g_scale == 1 && gpu_merge_plain && mos[ov1].p ? 1 + ov1 : 0;
+    if (ov1) last.plain = 0;                          /* mhi_pass's pass OV: scale 2 alone */
+    over_n += last.over || (ov1 && last.shrt);
     int ow = last.w * g_scale, oh = last.h * g_scale;
     /* the timed picture (gpu_timing) is drawn into the merge target, pass HI included */
     int direct = gpu_merge_direct && !g_filter && g_scale == 2 && !time_merge;
@@ -1969,7 +2311,7 @@ static void merge2(const MergeParams *mp, int on)
         ensure_target(&merge_tex, &merge_fbo, &merge_w, &merge_h, ow, oh, g_filter);
         bind_target(merge_fbo, ow, oh);
         int mh = mhide_pass(ow, oh);                  /* t28: the dots sprites cover first (vdp2_hide) */
-        mone_pass();
+        mone_pass(mh ? 0 : last.shrt);
         if (mh) mhide_end();
         last.src = SRC_MERGE;
         if (time_merge) {
@@ -1980,14 +2322,27 @@ static void merge2(const MergeParams *mp, int on)
             uint64_t tmf = tm1;
             if (mh) {
                 bind_target(merge_fbo, ow, oh);
-                mone_pass();
+                mone_pass(0);
                 tmf = gpu_done_now();
+            } else if (last.shrt) {
+                bind_target(merge_fbo, ow, oh);
+                mone_pass(0);
+                tmf = gpu_done_now();
+                rt_log("gpu: merge of that picture by the short program (t53, %s): %.2f ms; by the general one %.2f ms",
+                       last.shrt == 2 ? "under a layer" : "sprites on top", (tm1 - tm0) / 1e3, (tmf - tm1) / 1e3);
             }
             mlo_pass();
             uint64_t tm2 = gpu_done_now();
             bind_target(merge_fbo, ow, oh);
             mhi_pass(g_scale, -1.0f, -1.0f, 1.0f, 1.0f);
             uint64_t tm3 = gpu_done_now();
+            if (mhp.p && last.plain) {
+                bind_target(merge_fbo, ow, oh);
+                hi_way = 2;
+                mhi_pass(g_scale, -1.0f, -1.0f, 1.0f, 1.0f);
+                hi_way = 0;
+                rt_log("gpu: pass HI of that picture with merge_plain=1: %.2f ms", (gpu_done_now() - tm3) / 1e3);
+            }
             char full[96] = "";
             if (mh) snprintf(full, sizeof full, " with the dots sprites cover skipped (vdp2_hide); every dot: %.2f ms", (tmf - tm1) / 1e3);
             rt_log("gpu: merge of that picture in one pass (%d x %d): %.2f ms%s; the two passes: LO %.2f ms, HI %.2f ms", ow, oh,
@@ -1996,6 +2351,12 @@ static void merge2(const MergeParams *mp, int on)
         return;
     }
     mlo_pass();
+    ov_ms = 0.0;
+    if (last.over) {
+        uint64_t to = time_merge ? gpu_done_now() : 0;
+        mov_pass();
+        if (time_merge) ov_ms = (gpu_done_now() - to) / 1e3;
+    }
     if (time_merge) tm1 = gpu_done_now();
     if (last.nospr) {
         mst.skipped++;
@@ -2020,8 +2381,24 @@ static void merge2(const MergeParams *mp, int on)
     if (time_merge) {
         time_merge = 0;
         uint64_t tm2 = last.src == SRC_LO ? tm1 : gpu_done_now();
-        rt_log("gpu: merge of that picture: pass LO (%d x %d) %.2f ms, %s (%d x %d) %.2f ms", last.w, last.h, (tm1 - tm0) / 1e3,
-               last.nospr ? "no sprite: no pass HI, the copy of LO" : "pass HI", ow, oh, (tm2 - tm1) / 1e3);
+        char gen[280] = "";
+        if (!last.nospr && g_scale == 2 && mhr.p && last.packed) {
+            /* t48: then with and without the short way for RGB sprite dots, into the same target (the same dots) */
+            hi_way = 1;
+            mhi_pass(g_scale, -1.0f, -1.0f, 1.0f, 1.0f);
+            uint64_t tm3 = gpu_done_now();
+            hi_way = -1;
+            mhi_pass(g_scale, -1.0f, -1.0f, 1.0f, 1.0f);
+            uint64_t tm4 = gpu_done_now();
+            hi_way = 2;
+            mhi_pass(g_scale, -1.0f, -1.0f, 1.0f, 1.0f);
+            hi_way = 0;
+            snprintf(gen, sizeof gen, "; again, merge_rgb=1%s %.2f ms, merge_rgb=0 %.2f ms, merge_plain=1%s %.2f ms", last.rgb > 0.0f ? "" : " (not for this picture)",
+                     (tm3 - tm2) / 1e3, (tm4 - tm3) / 1e3, last.plain ? "" : " (not for this picture)", (gpu_done_now() - tm4) / 1e3);
+        }
+        if (ov_ms > 0.0) snprintf(gen + strlen(gen), sizeof gen - strlen(gen), "; of pass LO, the layer over the sprites %.2f ms", ov_ms);
+        rt_log("gpu: merge of that picture: pass LO (%d x %d) %.2f ms, %s (%d x %d) %.2f ms%s", last.w, last.h, (tm1 - tm0) / 1e3,
+               last.nospr ? "no sprite: no pass HI, the copy of LO" : "pass HI", ow, oh, (tm2 - tm1) / 1e3, gen);
     }
 }
 
@@ -2069,6 +2446,7 @@ int gpu_read_picture(uint32_t *out, int *w, int *h)
 {
     if (!g_ready || !last.valid) return 0;
     flush();
+    use_scale(last.scale);
     if (gpu_merge_table && !last.on) {               /* display off (or no planes): black */
         for (int i = 0; i < last.w * last.h; i++) out[i] = 0xFF000000u;
         *w = last.w;
@@ -2080,7 +2458,7 @@ int gpu_read_picture(uint32_t *out, int *w, int *h)
     /* what the screen shows, at the picture's resolution: LO (no sprite), or pass HI at os = 1 */
     if (!gpu_merge_table) merge_pass(1);
     else if (last.nospr) lo_copy();
-    else if (last.one) mone_pass();               /* the LO target does not hold this picture */
+    else if (last.one) mone_pass(last.shrt);               /* the LO target does not hold this picture */
     else mhi_pass(1, -1.0f, -1.0f, 1.0f, 1.0f);
     glFinish();
     glReadPixels(0, 0, last.w, last.h, GL_RGBA, GL_UNSIGNED_BYTE, out);
@@ -2094,7 +2472,8 @@ int gpu_read_fb(int buf, uint8_t *out)
 {
     if (!g_ready) return 0;
     flush();
-    bind_target(fb_fbo[buf & 1], tw_, th_);
+    use_scale(buf_scale[buf & 1]);
+    bind_words(fb_fbo[g_scale - 1][buf & 1]);
     glFinish();
     uint32_t *px = malloc((size_t)tw_ * th_ * 4);
     if (!px) return 0;
@@ -2129,11 +2508,20 @@ void gpu_erase(int buf, int x1, int y1, int x2, int y2, uint16_t word)
     if (x1 >= x2 || y1 >= y2) return;
     cur_buf = buf & 1;
     fb_writes[cur_buf]++;
+    const GpuFbZero *z = &fbz[cur_buf];
+    if (buf_scale[cur_buf] != want_scale && (!z->dirty || (x1 <= z->x1 && y1 <= z->y1 && x2 >= z->x2 && y2 >= z->y2))) {
+        /* t48: nothing but word 0 stays in the buffer outside this erase: it takes the target of the
+         * scale wanted now, word 0 all over first */
+        use_scale(buf_scale[cur_buf] = want_scale);
+        scale_changes++;
+        bind_words(fb_fbo[g_scale - 1][cur_buf]);
+        if (x1 > 0 || y1 > 0 || x2 < FBW || y2 < FBH) fill_words(0, 0, FBW, FBH, 0);
+    }
+    use_scale(buf_scale[cur_buf]);
+    gpu_fbz_erase(&fbpal[cur_buf], x1, y1, x2, y2, word & 0x8000 ? 0 : word);
     gpu_fbz_erase(&fbz[cur_buf], x1, y1, x2, y2, word);   /* where other words than 0 may be (the merge's no-sprite variant) */
-    bind_target(fb_fbo[cur_buf], tw_, th_);
-    glUseProgram(p_fill);
-    glUniform4f(u_fill_color, enc_chan(word & 31), enc_chan((word >> 5) & 31), enc_chan((word >> 10) & 31), enc_msb(word >> 15));
-    draw_rect(x1 / 256.0f - 1.0f, y1 / 128.0f - 1.0f, x2 / 256.0f - 1.0f, y2 / 128.0f - 1.0f, 0, 0, 0, 0);
+    bind_words(fb_fbo[g_scale - 1][cur_buf]);
+    fill_words(x1, y1, x2, y2, word);
 }
 
 static int time_list;              /* gpu_time_next_list: the next list is timed */
@@ -2156,15 +2544,16 @@ void gpu_draw_list(const Vdp1List *l)
     }
     uint64_t t0 = sceKernelGetProcessTimeWide(), draw0 = gpu_list_stats.draw_us, tex_us = 0;
     if (flat_run) {
-        bind_target(flat_fbo, tw_, th_);               /* the timing draws (p_flat): a scratch target */
+        bind_words(flat_fbos[g_scale - 1]);            /* the timing draws (p_flat): a scratch target */
     } else {
         cur_buf = l->buf & 1;
+        use_scale(buf_scale[cur_buf]);
         fb_writes[cur_buf]++;
         {   /* where the buffer may now hold other words than 0 (the merge's no-sprite variant) */
             GpuFbZero *z = &fbz[cur_buf];
             if (!z->dirty || z->x1 > 0 || z->y1 > 0 || z->x2 < FBW || z->y2 < FBH) gpu_fbz_draw(z, l);
         }
-        bind_target(fb_fbo[cur_buf], tw_, th_);
+        bind_words(fb_fbo[g_scale - 1][cur_buf]);
     }
     tex_gen++;                                         /* the list's texel indices are its own */
     int atlas_touched = 0;
@@ -2179,11 +2568,17 @@ void gpu_draw_list(const Vdp1List *l)
     int fast = !gpu_vdp1_exact && !g_exact;
     int enc = fast && gpu_vdp1_affine;                 /* texels written pre-encoded (gf_enc_texel) */
     gpu_plan_cmds(l, plan, !fast);                     /* fast: no copies, blend states */
-    if (enc) gf_affine_runs(l, plan, g_scale, plan_aff);   /* which commands the affine program draws */
+    if (enc) gf_affine_runs(l, plan, shade_scale(), plan_aff);   /* which commands the affine program draws */
+    if (g_max > 1 && !flat_run) {                      /* scale_auto: how large the lists are */
+        double a = 0.0;
+        for (int i = 0; i < l->ncmd; i++)
+            if (plan[i].draw) a += (double)(plan[i].box.x1 - plan[i].box.x0) * (plan[i].box.y1 - plan[i].box.y0);
+        list_dots += (a - list_dots) * 0.125;
+    }
     uint64_t t1 = sceKernelGetProcessTimeWide();
     for (int i = 0; i < l->ncmd; i++) {
         const Vdp1Cmd *c = &l->cmd[i];
-        int ax = 0, ay = 0, opq = 0;                   /* opq: the texture has no transparent texel (t31) */
+        int ax = 0, ay = 0, opq = 0;                   /* opq: bit 0 the texture has no transparent texel (t31), bit 1 it has palette words (t50) */
         if (plan[i].copy) {                            /* exact mode: the commands so far first, then the copy */
             flush();
             copy_dst(&plan[i].rect);
@@ -2299,7 +2694,9 @@ void gpu_draw_list(const Vdp1List *l)
                     }
                     memcpy(dst + (size_t)r * ATLAS_W, sr, (size_t)w * 4);
                 }
-                opq = (int)all;
+                int pal = 0;                           /* t50: a drawn texel without the MSB */
+                for (int q = 0; q < w * h && !pal; q++) pal = (src[q] & 0x18000u) == 0x10000u;
+                opq = (int)all | pal << 1;
                 for (unsigned q = 0; q < 8; q++) {
                     unsigned k = (slot + q) % TEX_HASH;
                     if (tex_hash[k].gen != tex_gen) {
@@ -2336,7 +2733,10 @@ void gpu_draw_list(const Vdp1List *l)
                 atlas_used[atlas_cur] = g_present;
             }
         }
-        if (fast) add_cmd_fast(c, &plan[i], ax, ay, enc && plan_aff[i] && (!flat_run || flat_run == 6 || flat_run == 7), opq);
+        if (!flat_run && plan[i].blend != GPU_BLEND_MON && plan[i].blend != GPU_BLEND_SHADOW &&
+            (c->kind == VDP1_QUAD ? opq & 2 : !(c->colr & 0x8000)))
+            gpu_fbz_add(&fbpal[cur_buf], plan[i].box.x0, plan[i].box.y0, plan[i].box.x1, plan[i].box.y1);
+        if (fast) add_cmd_fast(c, &plan[i], ax, ay, enc && plan_aff[i] && (!flat_run || flat_run >= 6), opq & 1);
         else add_cmd(c, &plan[i], ax, ay);
     }
     flush();
@@ -2351,31 +2751,39 @@ void gpu_draw_list(const Vdp1List *l)
             na += enc && plan_aff[i];
         }
         if (flat_run) {
-            static const char *const what[8] = {"", "the coverage test and a constant colour", "a constant colour",
+            static const char *const what[9] = {"", "the coverage test and a constant colour", "a constant colour",
                                                 "the general program (as drawn)", "the general program without its texel read",
                                                 "the general program, the atlas read in the other layout (garbage texels)",
                                                 "the general and affine programs, no classes (as drawn until t24)",
-                                                "the programs by class (as drawn) without their discards"};
-            rt_log("gpu: the same list into a scratch target, every command by the general layout, with %s: GPU %.2f ms",
+                                                "the programs by class (as drawn) without their discards", "the programs by class (as drawn)"};
+            rt_log("gpu: the same list into a scratch target%s%s, with %s: GPU %.2f ms", g_max < 2 ? "" : multisampled() ?
+                   " (scale 2, multisampled)" : g_scale == 2 ? " (scale 2)" : " (scale 1)", flat_run < 6 ? ", every command by the general layout" : "",
                    what[flat_run], (t3 - t2) / 1e3);
         }
         else
             rt_log("gpu: one VDP1 list (%d commands drawn, %d by the affine program, buffer %d, %s mode): GPU %.2f ms after "
-                   "%.2f ms of CPU set-up; polygons over %.0f dots (%.0f affine) at scale %d", nq, na, cur_buf, fast ? "fast" : "exact",
-                   (t3 - t2) / 1e3, (t2 - tq) / 1e3, area_dots[0] + area_dots[1], area_dots[1], g_scale);
+                   "%.2f ms of CPU set-up; polygons over %.0f dots (%.0f affine) at scale %d%s", nq, na, cur_buf, fast ? "fast" : "exact",
+                   (t3 - t2) / 1e3, (t2 - tq) / 1e3, area_dots[0] + area_dots[1], area_dots[1], g_scale, multisampled() ? " (multisampled)" : "");
         area_on = 0;
     }
     if (flat_run) return;                              /* not counted */
     if (timed && fast && p_flat[0] && p_flat[1] && !gpu_time_brief) {
-        if (!flat_tex) {
-            flat_tex = make_tex(tw_, th_, 0, NULL);
-            flat_fbo = flat_tex ? make_fbo(flat_tex) : 0;
-        }
-        static const int order[7] = {7, 6, 3, 5, 4, 1, 2};
-        for (int n = 0; n < 7 && flat_fbo; n++) {
-            int f = order[n];
+        /* t48, with polygon_scale=2: again without its discards, then the same list at the other scale */
+        static const int order_1[7] = {7, 6, 3, 5, 4, 1, 2}, order_2[2] = {7, 8};
+        int two = g_max > 1, sc = g_scale;
+        for (int n = 0; n < (two ? 2 : 7); n++) {
+            int f = two ? order_2[n] : order_1[n];
+            if (f == 8) use_scale(3 - sc);
+            if (!flat_texs[g_scale - 1]) {
+                uint32_t *mem = NULL;
+                GLuint t = make_tex(tw_, th_, 0, &mem);
+                flat_texs[g_scale - 1] = t;
+                flat_fbos[g_scale - 1] = make_fbo(t);
+                cur_fbo = flat_fbos[g_scale - 1];
+                if (multisampled()) gpu_msaa_add(flat_fbos[1], mem);
+            }
             if ((f == 4 && !p_nofetch) || (f == 5 && (!atlas_swz || atlas_cur < 0)) || ((f >= 3) && !gpu_vdp1_affine) ||
-                (f == 6 && !gpu_vdp1_spec) || (f == 7 && (!gpu_vdp1_spec || !fpn[FP_ENC_S + 1].p))) continue;
+                (f == 6 && !gpu_vdp1_spec) || (f == 7 && (!gpu_vdp1_spec || !fpns[g_scale - 1][FP_ENC_S + 1].p))) continue;
             int at = atlas_cur;
             if (f == 5) tex_layout(atlas_tex[at], 0);
             flat_run = f;
@@ -2384,7 +2792,8 @@ void gpu_draw_list(const Vdp1List *l)
             if (f == 5) tex_layout(atlas_tex[at], 1);     /* the draws are done (the timing waited for them) */
         }
         flat_run = 0;
-        bind_target(fb_fbo[cur_buf], tw_, th_);
+        use_scale(sc);
+        bind_words(fb_fbo[g_scale - 1][cur_buf]);
     }
     gpu_list_stats.lists++;
     gpu_list_stats.cmds += (unsigned)l->ncmd;
@@ -2406,9 +2815,15 @@ static void ensure_dst(void)
     glClear(GL_COLOR_BUFFER_BIT);
 }
 
+void gpu_set_curves(int on) { gf_curves = on != 0; }
+
 void gpu_set_exact(int on)
 {
     flush();
+    if (on && g_max > 1 && !gpu_vdp1_exact) {          /* t48: two scales, maybe multisampled: the fast mode's only */
+        rt_log("gpu: the exact VDP1 mode at polygon_scale=2 only with vdp1_exact=1");
+        return;
+    }
     /* the exact programs, built now when the fast mode is in use (check mode turns them on) */
     if (on && build_vdp1(1) < 0) {
         rt_log("gpu: the exact VDP1 programs did not build: the fast ones stay");
@@ -2419,14 +2834,53 @@ void gpu_set_exact(int on)
 }
 
 /* ---- start / stop ------------------------------------------------------------------------------- */
+/* t48: polygon_scale=2 of the fast mode: its programs, for multisampled frame buffers (vdp1_msaa=1, when
+ * the GPU does as expected: gpu_msaa_start) or for 1024 x 512 pixels as before; back to scale 1 alone
+ * (g_max) when they do not build */
+static void init_scale_2(void)
+{
+    int can = gpu_vdp1_affine && gpu_vdp1_spec && gpu_vdp1_nd;
+    if (gpu_vdp1_msaa && !can) rt_log("gpu: vdp1_msaa needs vdp1_affine=1, vdp1_spec=1 and vdp1_nodiscard=1");
+    if (gpu_vdp1_msaa && can) {
+        for (int i = 0; i < 2; i++) gpu_msaa_add(fb_fbo[1][i], fb_mem[i]);
+        g_ms = gpu_msaa_start(fb_fbo[1][0], fb_mem[0], FBW, FBH);
+        if (g_ms) {
+            p_fill_ms = build(vs_simple, fs_fill, attrs_simple, 2, "fill at scale 2");
+            u_fill_ms_color = p_fill_ms ? glGetUniformLocation(p_fill_ms, "u_color") : -1;
+            if (!p_fill_ms || !build_vdp1_2()) {
+                rt_log("gpu: the multisampled VDP1 programs did not build: vdp1_msaa=0");
+                gpu_int_unbind();
+                gpu_msaa_stop();
+                free_vdp1_2();
+                g_ms = 0;
+            }
+        }
+    }
+    if (!g_ms && !build_vdp1_2()) {
+        rt_log("gpu: the VDP1 programs of scale 2 did not build: polygon_scale=1");
+        free_vdp1_2();
+        g_max = 1;
+        return;
+    }
+    ms_watch = g_ms ? 60 : 0;
+    gpu_msaa_watch(g_ms);
+    use_scale(2);
+    for (int i = 0; i < 2; i++) {                      /* the test drew into one: word 0 again */
+        bind_words(fb_fbo[1][i]);
+        fill_words(0, 0, FBW, FBH, 0);
+    }
+    rt_log("gpu: polygon_scale=2: frame buffers of 1024 x 512 words%s, %s", g_ms ? ", multisampled (512 x 256 pixels, the programs run once in each)" : "",
+           gpu_scale_auto ? "in play, unless the GPU keeps being late (scale_auto=1)" : "always (scale_auto=0)");
+}
+
 int gpu_init(int scale, int filter)
 {
     bp_done = 0;                                       /* the progress screen counts this start's programs */
-    g_scale = scale >= 2 ? 2 : 1;
+    g_max = scale >= 2 ? 2 : 1;
+    g_ms = 0;
+    use_scale(1);                                      /* scale 2's programs further down */
     g_filter = filter != 0;
     g_present = AGE;
-    tw_ = FBW * g_scale;
-    th_ = FBH * g_scale;
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_BLEND);
     glBlendEquation(GL_FUNC_ADD);                      /* the fast mode's blends (flush_fast) add */
@@ -2456,16 +2910,28 @@ int gpu_init(int scale, int filter)
         q[3] = (uint16_t)(b + 1); q[4] = (uint16_t)(b + 3); q[5] = (uint16_t)(b + 2);
     }
 
-    /* the frame buffers, cleared to word 0 (encoded), and the exact mode's destination copy */
-    for (int i = 0; i < 2; i++) {
-        fb_tex[i] = make_tex(tw_, th_, 0, NULL);
-        fb_fbo[i] = make_fbo(fb_tex[i]);
-        cur_fbo = fb_fbo[i];
-        glViewport(0, 0, tw_, th_);
-        glClearColor(enc_chan(0), enc_chan(0), enc_chan(0), enc_msb(0));
-        glClear(GL_COLOR_BUFFER_BIT);
-    }
-    if (gpu_vdp1_exact || g_exact) ensure_dst();
+    /* the frame buffers, cleared to word 0 (encoded), and the exact mode's destination copy. The exact
+     * mode has one scale (its programs are told it), the fast mode the targets of both with
+     * polygon_scale=2 (t48) */
+    int exact = gpu_vdp1_exact || g_exact;
+    for (int sc = exact ? g_max : 1; sc <= g_max; sc++)
+        for (int i = 0; i < 2; i++) {
+            use_scale(sc);
+            fb_tex[sc - 1][i] = make_tex(tw_, th_, 0, sc == 2 ? &fb_mem[i] : NULL);
+            fb_fbo[sc - 1][i] = make_fbo(fb_tex[sc - 1][i]);
+            cur_fbo = fb_fbo[sc - 1][i];
+            glViewport(0, 0, tw_, th_);
+            glClearColor(enc_chan(0), enc_chan(0), enc_chan(0), enc_msb(0));
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+    if (g_max == 2 && !exact) init_scale_2();
+    use_scale(g_max);
+    gpu_auto_init(&scale_auto);
+    want_scale = g_max > 1 && gpu_scale_auto && !exact ? scale_auto.scale : g_max;
+    use_scale(want_scale);
+    buf_scale[0] = buf_scale[1] = want_scale;
+    list_dots = 0.0;
+    if (exact) ensure_dst();
 
     /* the texture atlases, all made now (none is made or deleted while playing: next_atlas) */
     for (int i = 0; i < NATLAS; i++) {
@@ -2522,12 +2988,14 @@ int gpu_init(int scale, int filter)
         }
         lut_cur = -1;
         rt_log("gpu: merge in two passes (sprite word decoded by a table)%s%s", gpu_merge_skip ? ", without pass HI when the frame buffer is empty" : "",
-               gpu_merge_direct && !g_filter && g_scale == 2 ? ", pass HI drawn straight into the screen" : "");
+               gpu_merge_direct && !g_filter && g_max == 2 ? ", pass HI drawn straight into the screen at scale 2" : "");
     } else {
         rt_log("gpu: merge by one program (merge_table=0)");
     }
     gpu_fbz_reset(&fbz[0]);
     gpu_fbz_reset(&fbz[1]);
+    gpu_fbz_reset(&fbpal[0]);
+    gpu_fbz_reset(&fbpal[1]);
     memset(&mst, 0, sizeof mst);
     for (int i = 0; i < NATLAS; i++) atlas_used[i] = 0;
     atlas_cur = -1;
@@ -2549,22 +3017,30 @@ void gpu_shutdown(void)
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     cur_fbo = ~0u;
     if (gpu_timing) vglSetDisplayCallback(NULL);
-    for (int i = 0; i < 2; i++) {
-        glDeleteFramebuffers(1, &fb_fbo[i]);
-        glDeleteTextures(1, &fb_tex[i]);
+    gpu_msaa_stop();
+    for (int i = 0; i < 4; i++) {
+        if (fb_fbo[i >> 1][i & 1]) glDeleteFramebuffers(1, &fb_fbo[i >> 1][i & 1]);
+        if (fb_tex[i >> 1][i & 1]) glDeleteTextures(1, &fb_tex[i >> 1][i & 1]);
+        fb_fbo[i >> 1][i & 1] = fb_tex[i >> 1][i & 1] = 0;
     }
     if (dst_fbo) glDeleteFramebuffers(1, &dst_fbo);
     if (dst_tex) glDeleteTextures(1, &dst_tex);
-    if (flat_fbo) glDeleteFramebuffers(1, &flat_fbo);
-    if (flat_tex) glDeleteTextures(1, &flat_tex);
-    flat_fbo = flat_tex = 0;
+    for (int i = 0; i < 2; i++) {
+        if (flat_fbos[i]) glDeleteFramebuffers(1, &flat_fbos[i]);
+        if (flat_texs[i]) glDeleteTextures(1, &flat_texs[i]);
+        flat_fbos[i] = flat_texs[i] = 0;
+    }
     dst_fbo = dst_tex = 0;
-    if (merge_fbo) glDeleteFramebuffers(1, &merge_fbo);
-    if (merge_tex) glDeleteTextures(1, &merge_tex);
+    for (int i = 0; i < 2; i++) {
+        if (merge_fbos[i]) glDeleteFramebuffers(1, &merge_fbos[i]);
+        if (merge_texs[i]) glDeleteTextures(1, &merge_texs[i]);
+        merge_fbos[i] = merge_texs[i] = 0;
+        merge_ws[i] = merge_hs[i] = 0;
+    }
     if (read_fbo) glDeleteFramebuffers(1, &read_fbo);
     if (read_tex) glDeleteTextures(1, &read_tex);
-    merge_fbo = merge_tex = read_fbo = read_tex = 0;
-    merge_w = merge_h = read_w = read_h = 0;
+    read_fbo = read_tex = 0;
+    read_w = read_h = 0;
     for (int i = 0; i < NATLAS; i++) {
         if (atlas_tex[i]) glDeleteTextures(1, &atlas_tex[i]);
         atlas_tex[i] = 0;
@@ -2580,6 +3056,9 @@ void gpu_shutdown(void)
     if (lo_fbo) glDeleteFramebuffers(1, &lo_fbo);
     if (lo_tex) glDeleteTextures(1, &lo_tex);
     lo_fbo = lo_tex = 0;
+    if (ov_fbo) glDeleteFramebuffers(1, &ov_fbo);
+    if (ov_tex) glDeleteTextures(1, &ov_tex);
+    ov_fbo = ov_tex = 0;
     for (int i = 0; i < NLUT; i++) {
         if (lut_tex[i]) glDeleteTextures(1, &lut_tex[i]);
         lut_tex[i] = 0;
@@ -2594,10 +3073,16 @@ void gpu_shutdown(void)
         if (*mp_[i]) glDeleteProgram(*mp_[i]);
         *mp_[i] = 0;                                   /* gpu_init builds the ones in use again */
     }
-    GLuint *vp[5 + FP_N] = {&p_vdp1, &p_vdp1_dst, &fp[FP_RAW].p, &fp[FP_ENC].p, &fp[FP_AFF].p, &p_flat[0], &p_flat[1], &p_nofetch};
-    for (int i = 0; i < 5 + FP_N; i++) {
+    GLuint *vp[8] = {&p_vdp1, &p_vdp1_dst, &p_flat[0], &p_flat[1], &p_nofetch, &p_fill_ms, &mhr.p, &mhp.p};
+    for (int i = 0; i < 8; i++) {
         if (*vp[i]) glDeleteProgram(*vp[i]);
         *vp[i] = 0;                                    /* gpu_init builds them again */
+    }
+    free_vdp1_2();
+    for (int k = 0; k < FP_N; k++) {
+        if (fps[0][k].p) glDeleteProgram(fps[0][k].p);
+        if (fpns[0][k].p) glDeleteProgram(fpns[0][k].p);
+        fps[0][k].p = fpns[0][k].p = 0;
     }
     free(vb);
     free(ib);

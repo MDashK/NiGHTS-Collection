@@ -274,18 +274,24 @@ for _p, _a in (('n', 0x0600E98E), ('u', 0x0600E98E), ('x', 0x0600F34A), ('y', 0x
 # t45: the code of the title screen (X, the Vita's triangle, seven times: smpc.c, rt_cheat). The stage's
 # clock is the long at GBR+16, in fields. With the code on it stands still: the count of each field
 # ('dec'), the one back while the game holds it ('inc'), the seconds a hit costs ('hit', and PRG3M's own)
-# and the alarm egg that takes what is left ('egg'). Nothing else lowers it, and nothing turns it into score.
+# and the moving ground that takes what is left ('ground'). Nothing else lowers it, and nothing turns it
+# into score.
+# 'egg' (t48): the alarm clock that hunts the child on foot (Night Over when it gets there) is an object of
+# every stage: 06034C4C makes it with 1200 fields to wait, 06034CD8 counts them, hidden at the player's
+# place, and only then it shows itself. With the code on they are not counted: it stays in that first state
+# and the child can walk about for as long as the player likes
 # 'title' is the title screen's own task, waiting for START: it tells the runtime that the title is up and
 # gives it the game's routine for effects (START's sound says that the code was taken)
-for _p, _dec, _inc, _hit, _egg, _title, _fx in (
-        ('n', 0x0602F562, 0x0603E312, 0x0601B28E, 0x06010E88, 0x0604593C, 0x0600E4C4),
-        ('u', 0x0602F542, 0x0603E2C6, 0x0601B28E, 0x06010E88, 0x060458E8, 0x0600E4C4),
-        ('x', 0x06033BCC, 0x0604457E, 0x0601EFFA, 0x06011B18, 0x0604D674, 0x0600EE04),
-        ('y', 0x06033B60, 0x06044512, 0x0601EFF6, 0x06011B14, 0x0604D568, 0x0600EE00)):
+for _p, _dec, _inc, _hit, _ground, _egg, _title, _fx in (
+        ('n', 0x0602F562, 0x0603E312, 0x0601B28E, 0x06010E88, 0x06034D24, 0x0604593C, 0x0600E4C4),
+        ('u', 0x0602F542, 0x0603E2C6, 0x0601B28E, 0x06010E88, 0x06034CD8, 0x060458E8, 0x0600E4C4),
+        ('x', 0x06033BCC, 0x0604457E, 0x0601EFFA, 0x06011B18, 0x0603A57C, 0x0604D674, 0x0600EE04),
+        ('y', 0x06033B60, 0x06044512, 0x0601EFF6, 0x06011B14, 0x0603A510, 0x0604D568, 0x0600EE00)):
     WS_TUNE[(_p, 'main', _dec)] = ('cheatkeep', 'r0 += 0xFFFFFFFFu;')
     WS_TUNE[(_p, 'main', _inc)] = ('cheatkeep', 'r0 += 0x00000001u;')
     WS_TUNE[(_p, 'main', _hit)] = ('cheatkeep', 'r0 -= r8;')
-    WS_TUNE[(_p, 'main', _egg)] = ('cheategg', 'r0')
+    WS_TUNE[(_p, 'main', _ground)] = ('cheatground', 'r0')
+    WS_TUNE[(_p, 'main', _egg)] = ('cheatkeep', 'r0 += 0xFFFFFFFFu;')
     WS_TUNE[(_p, 'main', _title)] = ('title', '0x%08Xu' % _fx)
 for _p in ('n', 'u'):
     WS_TUNE[(_p, 'PRG3M', 0x060C3476)] = ('cheatkeep', 'r0 -= r8;')
@@ -323,7 +329,7 @@ def ws_tune(prefix, mod, a, text):
                       'rt_snd_busy(r8, r4 << 16 | (r5 & 0xFFu) << 8 | (r6 & 0xFFu), r10, r0, RD16(c, r2)); }')
     elif kind == 'cheatkeep':
         new = text.replace(reg, '{ extern int rt_cheat; if (!rt_cheat) %s }' % reg)
-    elif kind == 'cheategg':
+    elif kind == 'cheatground':
         new = text.replace('r0 = 0x00000001u;', '{ extern int rt_cheat; r0 = rt_cheat ? RD32(c, c->gbr + 16) : 0x00000001u; }')
     elif kind == 'cheatbits':
         new = text + ' { extern int rt_cheat; if (rt_cheat) %s |= %s; }' % tuple(reg.split())

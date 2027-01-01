@@ -69,6 +69,8 @@ ux0:data/NightsCollection/
 
 3. Start **NiGHTS Collection**. The first start takes a minute or two, while the graphics programs are compiled.
 
+To update, install the new VPK over the old one. The data and the saves stay.
+
 ## Controls
 
 | PS Vita | Saturn |
@@ -95,6 +97,7 @@ versions, the one saved last is used.
 | Setting | |
 |---|---|
 | `widescreen=1` | `0`: 4:3 |
+| `polygon_scale=1` | `2` (experimental): finer 3D edges, at twice the Saturn's resolution, but slower: ex: Mystic Forest drops below 30 FPS |
 | `filter=1` | `0`: sharp dots |
 | `nights_version=auto`, `xmas_version=auto` | with both versions of a game, the USA one is played; `europe` or `usa` choose |
 | `cd_speed=1` | `2`: shorter loading times than the Saturn's |
@@ -103,8 +106,8 @@ All the others are in [docs/SETTINGS.md](docs/SETTINGS.md).
 
 ## Extra
 
-Press TRIANGLE seven times on a title screen (a sound confirms it): there is no time limit in the dreams and, in Christmas
-NiGHTS, all the presents are open. It lasts until you close the game and does not change your save.
+Press TRIANGLE seven times on a title screen (a sound confirms it): there is no time limit in the dreams, the alarm clock
+that hunts you on foot never comes, so you can explore them freely, and in Christmas NiGHTS all the presents are open. It lasts until you close the game and does not change your save.
 
 ## Something does not work?
 

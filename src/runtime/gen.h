@@ -17,11 +17,17 @@
             if (UNLIKELY(c->pc != (uint32_t)(x))) return; \
         } } while (0)
 
-/* Function entry: the budget may run out in call chains that have no loop */
+/* Function entry: the budget may run out in call chains that have no loop. A function entered at one of
+ * its resume points (sh2.h) keeps that point over the poll: an interrupt served there runs other
+ * functions, and the first of them with resume points would take it (t48: the function then started
+ * again at its beginning, a crash seen in Christmas NiGHTS when the alarm clock reached the child).
+ * That point is also the address the interrupt returns to. */
 #define ENTER(x) do { \
         if (UNLIKELY(c->cycles <= 0)) { \
-            c->pc = (x); rt_poll(c); \
-            if (UNLIKELY(c->pc != (uint32_t)(x))) return; \
+            uint32_t _at = c->resume, _pc = _at ? _at : (uint32_t)(x); \
+            c->resume = 0; c->pc = _pc; rt_poll(c); \
+            if (UNLIKELY(c->pc != _pc)) return; \
+            c->resume = _at; \
         } } while (0)
 
 /* An idle loop (tools/recomp.py, Gen.idle_loop): a backward branch whose loop only reads memory and
